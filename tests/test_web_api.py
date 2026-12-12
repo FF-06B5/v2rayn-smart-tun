@@ -33,6 +33,7 @@ async def test_web_api_status_rules_and_controls(tmp_path: Path) -> None:
         assert "script-src 'self'" in home.headers["content-security-policy"]
         assert home.headers["x-frame-options"] == "DENY"
         assert home.headers["x-content-type-options"] == "nosniff"
+        assert home.headers["cross-origin-resource-policy"] == "same-origin"
 
         fav_png = await client.get("/favicon.png")
         assert fav_png.status_code == 200
@@ -165,7 +166,8 @@ async def test_security_guards_block_dns_rebinding_csrf_and_unauth(tmp_path: Pat
             await client.post("/api/window/show", headers={"Origin": "https://evil.example"})
         ).status_code == 403
 
-        # 4. 恶意路径穿越进程名必须被拒 (422)
+        # 4. 恶意路径穿越进程名必须被拒 (422 / 400)
+        assert (await client.get("/api/app-icon", params={"exe": "..\\cmd.exe"})).status_code == 400
         bad_rule = await client.post(
             "/api/rules",
             headers={"X-SmartTun-Token": token},

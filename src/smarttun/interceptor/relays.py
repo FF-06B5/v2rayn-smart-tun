@@ -106,9 +106,18 @@ class AsyncTcpRelay:
         if not peer:
             client_writer.close()
             return
+        peer_ip = str(peer[0])
         app_local_port = int(peer[1])
         entry: NatEntry | None = self.nat_table.get(app_local_port)
         if entry is None:
+            client_writer.close()
+            return
+        # 纵深防御：核验反射连接对端 IP 与本机网卡 IP（防止局域网其他主机碰巧同源端口接入中继）
+        sock = client_writer.get_extra_info("sockname")
+        sock_ip = str(sock[0]) if sock else ""
+        if peer_ip not in (entry.orig_dst_ip, "127.0.0.1") or (
+            sock_ip and sock_ip not in (entry.app_local_ip, "127.0.0.1")
+        ):
             client_writer.close()
             return
 

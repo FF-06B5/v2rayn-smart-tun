@@ -121,8 +121,13 @@ def download_and_install_windivert(
     sys_path = target_dir / "WinDivert64.sys"
 
     if not force and dll_path.exists() and sys_path.exists():
-        digest = hashlib.sha256(dll_path.read_bytes()).hexdigest()
-        return dll_path, digest
+        try:
+            verify_windivert_integrity(dll_path)
+            digest = hashlib.sha256(dll_path.read_bytes()).hexdigest()
+            return dll_path, digest
+        except (FileNotFoundError, RuntimeError):
+            # 若磁盘现有驱动文件校验失败或已损坏，自动重新下载官方签名版本覆盖
+            pass
 
     last_err: Exception | None = None
     content: bytes | None = None

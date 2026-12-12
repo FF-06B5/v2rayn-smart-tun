@@ -394,7 +394,7 @@ def _is_safe_local_path(raw: str | None) -> bool:
     s = raw.strip()
     if s.startswith("\\\\") or s.startswith("//") or any(ch in s for ch in ("\x00", "\r", "\n")):
         return False
-    return len(s) >= 3 and s[1] == ":" and s[0].isalpha()
+    return len(s) >= 4 and s[0].isalpha() and s[1] == ":" and s[2] in ("\\", "/")
 
 
 def _normalize_image_path(raw: str | None) -> str | None:

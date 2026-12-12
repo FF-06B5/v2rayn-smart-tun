@@ -259,11 +259,13 @@ def _render_vendor_brand_png(vendor_key: str, size: int = 32) -> bytes | None:
 
 
 def _load_image_file_icon_png(file_path: str, size: int = 32) -> bytes | None:
-    """直接读取本地 `.ico` / `.png` 图标文件并缩放到目标尺寸。"""
+    """直接读取本地 `.ico` / `.png` 图标文件并缩放到目标尺寸（限制最大 8 MB 防畸形图像炸弹）。"""
     p = Path(file_path)
     if not p.exists() or p.suffix.lower() not in (".ico", ".png"):
         return None
     try:
+        if p.stat().st_size > 8 * 1024 * 1024:
+            return None
         with Image.open(p) as opened:
             rgba = opened.convert("RGBA")
             if rgba.size != (size, size):

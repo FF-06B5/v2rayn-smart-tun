@@ -264,6 +264,7 @@ def create_app(
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         return response
 
     if STATIC_DIR.exists():
@@ -293,24 +294,33 @@ def create_app(
 
     @app.get("/api/app-icon")
     async def app_icon(exe: str, path: str | None = None) -> Response:
+        clean_exe = exe.strip()
+        if (
+            not clean_exe
+            or len(clean_exe) > 200
+            or any(ch in clean_exe for ch in ("/", "\\", "\x00", "\r", "\n"))
+            or ".." in clean_exe
+        ):
+            raise HTTPException(status_code=400, detail="Invalid executable name")
         safe_path: str | None = None
         if path:
-            # 安全防御：拒绝 UNC 网络路径（防止 Windows SMB NTLM 凭据泄漏）及非 .exe 任意文件
+            # 安全防御：拒绝 UNC 网络路径、盘符相对路径与非 .exe 任意文件（防 Windows SMB NTLM 凭据泄漏）
             stripped = path.strip()
             if (
                 not stripped.startswith("\\\\")
                 and not stripped.startswith("//")
-                and len(stripped) >= 3
-                and stripped[1] == ":"
+                and len(stripped) >= 4
                 and stripped[0].isalpha()
+                and stripped[1] == ":"
+                and stripped[2] in ("\\", "/")
             ):
                 p = Path(stripped)
                 if p.suffix.lower() == ".exe" and p.exists():
                     safe_path = str(p)
-        identity = await asyncio.to_thread(runtime.resolve_app_identity, exe, safe_path)
+        identity = await asyncio.to_thread(runtime.resolve_app_identity, clean_exe, safe_path)
         png = await asyncio.to_thread(
             get_exe_icon_png,
-            exe,
+            clean_exe,
             identity.exe_path or safe_path,
             size=32,
             icon_source_path=identity.icon_source_path,
