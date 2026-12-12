@@ -29,6 +29,8 @@ async def test_web_api_status_rules_and_controls(tmp_path: Path) -> None:
         assert "SmartTun — v2rayN 智能接管" in home.text
         assert token in home.text
         assert "__SMARTTUN_BOOT__" not in home.text
+        assert "__SMARTTUN_THEME__" not in home.text
+        assert 'data-theme="light"' in home.text
         assert token[:10] in home.text
         assert "script-src 'self'" in home.headers["content-security-policy"]
         assert home.headers["x-frame-options"] == "DENY"
@@ -117,6 +119,7 @@ async def test_web_api_status_rules_and_controls(tmp_path: Path) -> None:
                 "auto_recommend_threshold": 55,
                 "strict_kill_switch": True,
                 "ui_language": "en",
+                "ui_theme": "dark",
             },
         )
         assert set_resp.status_code == 200
@@ -125,6 +128,9 @@ async def test_web_api_status_rules_and_controls(tmp_path: Path) -> None:
         assert status2["settings"]["auto_recommend_threshold"] == 55
         assert status2["settings"]["strict_kill_switch"] is True
         assert status2["settings"]["ui_language"] == "en"
+        assert status2["settings"]["ui_theme"] == "dark"
+        dark_home = await client.get("/")
+        assert 'data-theme="dark"' in dark_home.text
 
         probe_resp = await client.post("/api/control/probe-upstream", headers=auth)
         assert probe_resp.status_code == 200
@@ -148,6 +154,7 @@ async def test_security_guards_block_dns_rebinding_csrf_and_unauth(tmp_path: Pat
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:17890") as client:
         # 1. 未携带会话令牌调用 /api/* 必须被拒 (403)
         assert (await client.get("/api/status")).status_code == 403
+        assert (await client.post("/api/control/test-node-latency")).status_code == 403
         assert (
             await client.post("/api/rules", json={"exe_name": "a.exe", "policy": "force_proxy"})
         ).status_code == 403

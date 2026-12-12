@@ -151,7 +151,7 @@ uv run pytest -v
 
 * **Defense-in-Depth Local API**: listens strictly on `127.0.0.1`; enforces strict `Host` allowlist (anti-DNS-Rebinding), `Origin` verification, and a per-launch random 256-bit `X-SmartTun-Token` header / WebSocket query token (anti-CSRF & cross-origin WS hijacking); zero inline JS event handlers with strict `Content-Security-Policy: script-src 'self'` to prevent DOM XSS.
 * **Driver Integrity Verification**: verifies pinned official SHA-256 hashes of `WinDivert.dll` and `WinDivert64.sys` both on download and before every elevated DLL load, blocking local DLL hijacking / privilege escalation.
-* **Zero Credential Access & Loop Protection**: never reads v2rayN node credential databases (`guiNDB.db`); hardcoded non-removable exclusions protect system and proxy core processes (`xray.exe`, `sing-box.exe`, `v2rayN.exe`, etc.).
+* **Zero Credential Access & Loop Protection**: inspects `guiNConfig.json` read-only and queries `guiNDB.db` in strict read-only (`mode=ro`) column-allowlisted mode solely for node display remarks, tested delay, and traffic stats — never accessing server addresses, ports, UUIDs, passwords, keys, or subscription URLs; hardcoded non-removable exclusions protect system and proxy core processes (`xray.exe`, `sing-box.exe`, `v2rayN.exe`, etc.).
 * **Deployment Scope**: the high-privilege companion scheduled task (`/RL HIGHEST`) is intended for single-user personal Windows PCs; do not enable it on shared multi-user machines where untrusted users can write to the source directory.
 
 ## License

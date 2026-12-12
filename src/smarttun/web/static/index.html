@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="__SMARTTUN_THEME__">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -32,6 +32,10 @@
         <span class="titlebar-tag" data-i18n="brandTag">v2rayN 智能分流</span>
       </div>
       <div class="titlebar-spacer"></div>
+      <button type="button" class="theme-toggle" id="btnThemeToggle" data-i18n-title="btnThemeTitle" title="切换浅色 / 暗夜模式" aria-label="Toggle theme">
+        <svg class="theme-ico-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <svg class="theme-ico-moon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
       <button type="button" class="lang-toggle" id="btnLangToggle" data-i18n-title="btnLangTitle" title="切换中 / 英文界面">
         <span class="lang-opt active" data-lang="zh">中</span>
         <span class="lang-sep">/</span>
@@ -142,6 +146,24 @@
                 </span>
               </div>
               <span class="pipe-direct-tag" id="pipeDirectTag" data-i18n="pipeDirectNote">其他国内软件 · 原生直连</span>
+            </div>
+          </section>
+
+          <!-- v2rayN 节点实况条（当前地区、节点名、协议、实测延迟、订阅剩余流量与路由模式） -->
+          <section class="v2rayn-node-bar hidden" id="v2raynNodeBar">
+            <div class="node-main">
+              <span class="node-region-pill" id="nodeRegionPill"></span>
+              <span class="node-remarks" id="nodeRemarks"></span>
+              <span class="node-proto-pill hidden" id="nodeProtoPill"></span>
+            </div>
+            <div class="node-metrics">
+              <button type="button" class="node-delay-btn" id="btnTestNodeLatency" data-i18n-title="nodeTestLatencyTitle" title="点击经由当前 v2rayN 节点实测端到端延迟">
+                <span class="node-delay-dot" id="nodeDelayDot"></span>
+                <span id="nodeDelayText">-- ms</span>
+                <svg class="node-delay-ico" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+              </button>
+              <span class="node-traffic-pill hidden" id="nodeTrafficPill"></span>
+              <span class="node-routing-pill hidden" id="nodeRoutingPill"></span>
             </div>
           </section>
 

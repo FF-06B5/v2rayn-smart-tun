@@ -8,6 +8,11 @@ const I18N = window.SMARTTUN_I18N || { zh: {}, en: {} };
 
 const state = {
   lang: localStorage.getItem("smarttun_lang") === "en" ? "en" : "zh",
+  theme:
+    document.documentElement.dataset.theme === "dark" ||
+    localStorage.getItem("smarttun_theme") === "dark"
+      ? "dark"
+      : "light",
   activeTab: "apps",
   addPolicy: "smart_proxy",
   selectedExePath: null,
@@ -22,11 +27,14 @@ const state = {
   showSystemProcs: false,
   pickerOpen: false,
   wsConnected: false,
+  testingLatency: false,
   ruleFilter: "all",
   expandedRules: new Set(),
   refreshTimer: null,
   flowFrameScheduled: false,
 };
+
+document.documentElement.dataset.theme = state.theme;
 
 let latestSettings = {};
 
@@ -77,7 +85,10 @@ function setLanguage(lang, { persist = true } = {}) {
 
   applyStaticI18n();
   updateHeroAndSidebar(state.stats, state.paused, latestSettings);
-  if (state.lastStatusData) renderAlerts(state.lastStatusData);
+  if (state.lastStatusData) {
+    renderV2RayNNodeBar(state.lastStatusData.v2rayn);
+    renderAlerts(state.lastStatusData);
+  }
   renderRules();
   renderRecommendations();
   renderFlows();
@@ -87,6 +98,28 @@ function setLanguage(lang, { persist = true } = {}) {
     api("/api/settings", {
       method: "POST",
       body: JSON.stringify({ ui_language: normalized }),
+    }).catch(() => {});
+  }
+}
+
+function setTheme(theme, { persist = true } = {}) {
+  const normalized = theme === "dark" ? "dark" : "light";
+  state.theme = normalized;
+  document.documentElement.dataset.theme = normalized;
+  try {
+    localStorage.setItem("smarttun_theme", normalized);
+  } catch (_) {}
+
+  if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.set_theme === "function") {
+    try {
+      window.pywebview.api.set_theme(normalized);
+    } catch (_) {}
+  }
+
+  if (persist) {
+    api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({ ui_theme: normalized }),
     }).catch(() => {});
   }
 }
@@ -274,6 +307,90 @@ function updateHeroAndSidebar(stats, paused, settings) {
       ? t("pipeUpstreamOk", { port, lat })
       : t("pipeUpstreamWait", { port });
     pipeUpstreamDot.className = `pipe-dot ${stats.upstream_ready ? "ok" : "warn"}`;
+  }
+}
+
+function renderV2RayNNodeBar(v2raynData) {
+  const bar = document.getElementById("v2raynNodeBar");
+  if (!bar) return;
+  const node = v2raynData && v2raynData.active_node;
+  if (!node || !node.available) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+
+  const regionPill = document.getElementById("nodeRegionPill");
+  const remarksEl = document.getElementById("nodeRemarks");
+  const protoPill = document.getElementById("nodeProtoPill");
+  const delayDot = document.getElementById("nodeDelayDot");
+  const delayText = document.getElementById("nodeDelayText");
+  const trafficPill = document.getElementById("nodeTrafficPill");
+  const routingPill = document.getElementById("nodeRoutingPill");
+
+  const regionName = state.lang === "en" ? node.region_en : node.region_zh;
+  const flag = node.region_flag || "";
+  if (regionName) {
+    regionPill.textContent = flag ? `${flag} ${regionName}` : regionName;
+  } else {
+    regionPill.textContent = t("nodeRegionUnknown");
+  }
+
+  // 若节点名称前自带与 regionPill 相同的旗帜，则去掉重复旗帜让展示更利落
+  let cleanRemarks = (node.remarks || "").trim();
+  if (flag && cleanRemarks.startsWith(flag)) {
+    cleanRemarks = cleanRemarks.slice(flag.length).trim();
+  }
+  remarksEl.textContent = cleanRemarks || node.remarks || "-";
+  remarksEl.title = node.subscription_name
+    ? `${node.remarks} (${t("nodeSubTooltip", { sub: node.subscription_name })})`
+    : node.remarks;
+
+  if (node.protocol) {
+    protoPill.textContent = node.protocol;
+    protoPill.classList.remove("hidden");
+  } else {
+    protoPill.classList.add("hidden");
+  }
+
+  // 延迟优先显示本机实测值，其次显示 v2rayN 已测值
+  if (!state.testingLatency) {
+    const ms = node.live_delay_ms != null ? node.live_delay_ms : node.delay_ms;
+    if (typeof ms === "number" && ms > 0) {
+      delayText.textContent = `${ms} ms`;
+      delayDot.className = `node-delay-dot ${ms < 160 ? "good" : ms < 350 ? "mid" : "slow"}`;
+    } else {
+      delayText.textContent = t("nodeUntested");
+      delayDot.className = "node-delay-dot idle";
+    }
+  }
+
+  // 剩余流量 + 重置/到期提示（若无订阅剩余信息则优雅回退今日节点用量）
+  const trafficParts = [];
+  if (node.remaining_traffic) {
+    trafficParts.push(t("nodeTrafficRemain", { val: node.remaining_traffic }));
+    if (node.reset_info) trafficParts.push(t("nodeTrafficReset", { val: node.reset_info }));
+  } else if (node.today_bytes > 0) {
+    trafficParts.push(t("nodeTodayUsed", { val: formatBytes(node.today_bytes) }));
+  }
+
+  if (trafficParts.length) {
+    trafficPill.textContent = trafficParts.join(" · ");
+    const tipParts = [];
+    if (node.subscription_name) tipParts.push(t("nodeSubTooltip", { sub: node.subscription_name }));
+    if (node.expire_date) tipParts.push(t("nodeTrafficExpire", { val: node.expire_date }));
+    if (node.total_bytes > 0) tipParts.push(`Total: ${formatBytes(node.total_bytes)}`);
+    trafficPill.title = tipParts.join(" · ");
+    trafficPill.classList.remove("hidden");
+  } else {
+    trafficPill.classList.add("hidden");
+  }
+
+  if (node.routing_name) {
+    routingPill.textContent = node.routing_name;
+    routingPill.classList.remove("hidden");
+  } else {
+    routingPill.classList.add("hidden");
   }
 }
 
@@ -653,6 +770,12 @@ async function refreshAll() {
     } catch (_) {}
     applyStaticI18n();
   }
+  if (
+    (latestSettings.ui_theme === "light" || latestSettings.ui_theme === "dark") &&
+    latestSettings.ui_theme !== state.theme
+  ) {
+    setTheme(latestSettings.ui_theme, { persist: false });
+  }
 
   state.lastStatusData = statusData;
   state.perAppStatus = statusData.per_app_status || {};
@@ -661,6 +784,7 @@ async function refreshAll() {
   state.flows = flows;
 
   updateHeroAndSidebar(statusData.stats, statusData.paused, latestSettings);
+  renderV2RayNNodeBar(statusData.v2rayn);
   renderAlerts(statusData);
   renderRules();
   renderRecommendations();
@@ -818,6 +942,45 @@ function connectWebSocket() {
     setTimeout(connectWebSocket, 2200);
   };
 }
+
+// 顶栏暗夜 / 浅色主题一键切换按钮
+document.getElementById("btnThemeToggle").addEventListener("click", () => {
+  setTheme(state.theme === "dark" ? "light" : "dark", { persist: true });
+});
+
+// v2rayN 节点实时端到端延迟测速按钮
+document.getElementById("btnTestNodeLatency").addEventListener("click", async () => {
+  if (state.testingLatency) return;
+  const btn = document.getElementById("btnTestNodeLatency");
+  const delayText = document.getElementById("nodeDelayText");
+  const delayDot = document.getElementById("nodeDelayDot");
+  state.testingLatency = true;
+  if (btn) btn.classList.add("is-testing");
+  if (delayText) delayText.textContent = t("nodeTesting");
+  try {
+    const res = await api("/api/control/test-node-latency", { method: "POST" });
+    if (res && typeof res.delay_ms === "number" && res.delay_ms > 0) {
+      if (state.lastStatusData && state.lastStatusData.v2rayn && res.active_node) {
+        state.lastStatusData.v2rayn.active_node = res.active_node;
+      }
+      if (delayText) delayText.textContent = `${res.delay_ms} ms`;
+      if (delayDot) {
+        delayDot.className = `node-delay-dot ${
+          res.delay_ms < 160 ? "good" : res.delay_ms < 350 ? "mid" : "slow"
+        }`;
+      }
+    } else {
+      if (delayText) delayText.textContent = t("nodeTimeout");
+      if (delayDot) delayDot.className = "node-delay-dot slow";
+    }
+  } catch (_) {
+    if (delayText) delayText.textContent = t("nodeTimeout");
+    if (delayDot) delayDot.className = "node-delay-dot slow";
+  } finally {
+    state.testingLatency = false;
+    if (btn) btn.classList.remove("is-testing");
+  }
+});
 
 // 顶栏中 / 英文一键切换按钮
 document.getElementById("btnLangToggle").addEventListener("click", () => {
@@ -1107,6 +1270,12 @@ function initNativeWindowControls() {
     });
   }
 
+  if (window.pywebview.api && typeof window.pywebview.api.set_theme === "function") {
+    try {
+      window.pywebview.api.set_theme(state.theme);
+    } catch (_) {}
+  }
+
   document.getElementById("btnWinMin").addEventListener("click", () => {
     window.pywebview.api.minimize();
   });
@@ -1138,3 +1307,13 @@ refreshAll();
 loadRunningProcesses();
 connectWebSocket();
 setInterval(loadRunningProcesses, 20000);
+setInterval(() => {
+  if (!document.hidden) {
+    api("/api/status")
+      .then((statusData) => {
+        state.lastStatusData = statusData;
+        renderV2RayNNodeBar(statusData.v2rayn);
+      })
+      .catch(() => {});
+  }
+}, 15000);

@@ -72,6 +72,7 @@ class SmartTunConfig(BaseModel):
     strict_kill_switch: bool = False
     companion_popup_on_v2rayn: bool = True
     ui_language: Literal["zh", "en"] = "zh"
+    ui_theme: Literal["light", "dark"] = "light"
 
     # 额外自定义排除进程
     excluded_processes: list[str] = Field(default_factory=list)

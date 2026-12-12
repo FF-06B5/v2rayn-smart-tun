@@ -413,6 +413,7 @@ def cmd_start(
         url=dashboard_url,
         hide_on_close=not no_tray,
         start_hidden=no_browser,
+        dark_mode=cfg.ui_theme == "dark",
         on_exit=_cleanup_all,
     )
 

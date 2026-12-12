@@ -138,6 +138,28 @@ class DiagnosisReport(BaseModel):
     updated_at: float = 0.0
 
 
+class V2RayNNodeInfo(BaseModel):
+    """从 v2rayN 只读提取的当前激活节点展示信息（绝不含服务器地址、端口、UUID、密码或订阅 URL）。"""
+
+    available: bool = False
+    remarks: str = ""
+    protocol: str = ""
+    region_code: str = ""
+    region_flag: str = ""
+    region_zh: str = ""
+    region_en: str = ""
+    delay_ms: int | None = None
+    live_delay_ms: int | None = None
+    speed_mbps: float | None = None
+    subscription_name: str = ""
+    routing_name: str = ""
+    remaining_traffic: str = ""
+    reset_info: str = ""
+    expire_date: str = ""
+    today_bytes: int = 0
+    total_bytes: int = 0
+
+
 class V2RayNStatus(BaseModel):
     """自动探测到的 v2rayN 环境状态。"""
 
@@ -153,6 +175,7 @@ class V2RayNStatus(BaseModel):
     geoip_mmdb_path: str | None = None
     v2rayn_running: bool = False
     core_running: bool = False
+    active_node: V2RayNNodeInfo | None = None
     warnings: list[str] = Field(default_factory=list)
 
 

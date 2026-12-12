@@ -66,8 +66,8 @@ def _find_own_hwnd(title_exact: str = WINDOW_TITLE) -> int | None:
     return found[0] if found else None
 
 
-def _apply_win11_native_chrome(hwnd: int, ico_path: Path) -> None:
-    """为无边框原生窗口设置高清任务栏/标题栏图标与 Windows 11 原生圆角。"""
+def _apply_win11_native_chrome(hwnd: int, ico_path: Path, *, dark_mode: bool = False) -> None:
+    """为无边框原生窗口设置高清任务栏/标题栏图标、Windows 11 原生圆角与暗色边框模式。"""
     if sys.platform != "win32" or not hwnd:
         return
     try:
@@ -81,6 +81,15 @@ def _apply_win11_native_chrome(hwnd: int, ico_path: Path) -> None:
             ctypes.c_uint(33),
             ctypes.byref(pref),
             ctypes.sizeof(pref),
+        )
+
+        # 1.5 Windows 11 暗色窗口边框/阴影模式（DWMWA_USE_IMMERSIVE_DARK_MODE = 20）
+        dark_val = ctypes.c_int(1 if dark_mode else 0)
+        dwmapi.DwmSetWindowAttribute(
+            ctypes.c_void_p(hwnd),
+            ctypes.c_uint(20),
+            ctypes.byref(dark_val),
+            ctypes.sizeof(dark_val),
         )
 
         # 2. 通过 LoadImageW 加载多尺寸 .ico 并应用到 ICON_SMALL(0) 和 ICON_BIG(1)
@@ -160,6 +169,10 @@ class _WindowJsApi:
         """弹出原生 Windows 文件选择器，让用户直接挑选尚未运行的 `.exe` 软件。"""
         return self._owner.pick_exe_file()
 
+    def set_theme(self, theme: str) -> None:
+        """同步切换 Windows 11 原生窗口暗色/浅色 DWM 属性。"""
+        self._owner.set_theme(theme)
+
     def is_native_desktop(self) -> bool:
         return True
 
@@ -173,11 +186,13 @@ class SmartTunDesktopWindow:
         *,
         hide_on_close: bool = True,
         start_hidden: bool = False,
+        dark_mode: bool = False,
         on_exit: Callable[[], None] | None = None,
     ) -> None:
         self.url = url
         self.hide_on_close = hide_on_close
         self.start_hidden = start_hidden
+        self._dark_mode = dark_mode
         self._on_exit = on_exit
         self._window = None
         self._hwnd: int | None = None
@@ -205,9 +220,15 @@ class SmartTunDesktopWindow:
         for _ in range(12):
             hwnd = self._resolve_hwnd()
             if hwnd:
-                _apply_win11_native_chrome(hwnd, self._ico_path)
+                _apply_win11_native_chrome(hwnd, self._ico_path, dark_mode=self._dark_mode)
                 return
             time.sleep(0.1)
+
+    def set_theme(self, theme: str) -> None:
+        self._dark_mode = theme == "dark"
+        hwnd = self._resolve_hwnd()
+        if hwnd:
+            _apply_win11_native_chrome(hwnd, self._ico_path, dark_mode=self._dark_mode)
 
     def start_resize(self, direction: str) -> None:
         """通过 Win32 GetCursorPos + SetWindowPos 实现 8 方向零闪烁原生拉伸。"""
@@ -342,7 +363,7 @@ class SmartTunDesktopWindow:
             if not self._hwnd:
                 self._hwnd = _find_own_hwnd(WINDOW_TITLE)
             if self._hwnd:
-                _apply_win11_native_chrome(self._hwnd, self._ico_path)
+                _apply_win11_native_chrome(self._hwnd, self._ico_path, dark_mode=self._dark_mode)
                 _bring_hwnd_to_front(self._hwnd)
 
     def quit(self) -> None:
@@ -373,7 +394,7 @@ class SmartTunDesktopWindow:
             easy_drag=False,
             shadow=True,
             focus=not self.start_hidden,
-            background_color="#F3F6FB",
+            background_color="#0b0f19" if self._dark_mode else "#F3F6FB",
             text_select=False,
             zoomable=False,
         )

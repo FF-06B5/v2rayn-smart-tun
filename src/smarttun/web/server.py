@@ -144,6 +144,7 @@ class SettingsUpdateRequest(BaseModel):
     strict_kill_switch: bool | None = None
     companion_popup_on_v2rayn: bool | None = None
     ui_language: Literal["zh", "en"] | None = None
+    ui_theme: Literal["light", "dark"] | None = None
 
     @field_validator("upstream_host", "remote_dns_server")
     @classmethod
@@ -276,10 +277,12 @@ def create_app(
         if not index_html.exists():
             raise HTTPException(status_code=404, detail="Web UI static files missing")
         boot_id = session_token[:10]
+        ui_theme = runtime.config_manager.config.ui_theme
         rendered = (
             index_html.read_text(encoding="utf-8")
             .replace("__SMARTTUN_TOKEN__", session_token)
             .replace("__SMARTTUN_BOOT__", boot_id)
+            .replace("__SMARTTUN_THEME__", ui_theme)
         )
         return HTMLResponse(content=rendered, headers={"Cache-Control": "no-store"})
 
@@ -343,6 +346,7 @@ def create_app(
     @app.get("/api/status")
     async def get_status() -> dict[str, Any]:
         cfg = runtime.config_manager.config
+        await asyncio.to_thread(runtime.sync_v2rayn_node_if_changed)
         stats = await asyncio.to_thread(runtime.engine.get_stats)
         per_app = await asyncio.to_thread(runtime.engine.get_per_app_status)
         companion_installed = await asyncio.to_thread(is_companion_task_installed)
@@ -366,6 +370,7 @@ def create_app(
                 "strict_kill_switch": cfg.strict_kill_switch,
                 "companion_popup_on_v2rayn": cfg.companion_popup_on_v2rayn,
                 "ui_language": cfg.ui_language,
+                "ui_theme": cfg.ui_theme,
             },
             "rule_count": len(cfg.rules),
         }
@@ -457,6 +462,7 @@ def create_app(
             strict_kill_switch=req.strict_kill_switch,
             companion_popup_on_v2rayn=req.companion_popup_on_v2rayn,
             ui_language=req.ui_language,
+            ui_theme=req.ui_theme,
         )
         return {"ok": True}
 
@@ -464,6 +470,19 @@ def create_app(
     async def probe_upstream() -> dict[str, Any]:
         ready, latency = await asyncio.to_thread(runtime.engine.probe_upstream_now)
         return {"upstream_ready": ready, "latency_ms": latency}
+
+    @app.post("/api/control/test-node-latency")
+    async def test_node_latency() -> dict[str, Any]:
+        """经由本地 v2rayN 代理发起真实 204 端到端节点测速。"""
+        delay_ms = await asyncio.to_thread(runtime.test_active_node_latency)
+        return {
+            "delay_ms": delay_ms,
+            "active_node": (
+                runtime.v2rayn_status.active_node.model_dump()
+                if runtime.v2rayn_status.active_node
+                else None
+            ),
+        }
 
     @app.post("/api/control/setup-driver")
     async def setup_driver() -> dict[str, Any]:
