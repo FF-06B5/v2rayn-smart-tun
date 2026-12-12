@@ -38,6 +38,9 @@ window.SMARTTUN_I18N = {
     btnElevate: "以管理员重启",
     btnPause: "暂停",
     btnResume: "恢复接管",
+    btnRestart: "重启",
+    btnRestarting: "重启中...",
+    btnRestartTitle: "平滑重启 SmartTun（保持当前权限并刷新图标缓存）",
 
     alertTunOn:
       "检测到 v2rayN 开启了全局 TUN 模式，建议关闭 v2rayN 自带 TUN 并保持“自动配置系统代理”，由 SmartTun 仅精准接管目标软件。",
@@ -189,6 +192,9 @@ window.SMARTTUN_I18N = {
     btnElevate: "Restart as Admin",
     btnPause: "Pause",
     btnResume: "Resume",
+    btnRestart: "Restart",
+    btnRestarting: "Restarting...",
+    btnRestartTitle: "Restart SmartTun cleanly (preserves privileges & refreshes icon cache)",
 
     alertTunOn:
       "v2rayN global TUN mode is currently ON. Disable TUN in v2rayN and keep System Proxy enabled so SmartTun handles only target apps.",

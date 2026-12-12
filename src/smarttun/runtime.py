@@ -14,9 +14,11 @@ from smarttun.analyzer.collector import PsutilPollingCollector
 from smarttun.analyzer.geoip import GeoIPClassifier
 from smarttun.analyzer.process_tracker import ProcessTracker
 from smarttun.analyzer.scorer import BypassAnalyzer
+from smarttun.app_identity import get_default_identity_resolver
 from smarttun.config import ConfigManager
 from smarttun.interceptor.engine import InterceptEngine
 from smarttun.models import (
+    AppIdentity,
     AppPolicy,
     AppRule,
     DiagnosisReport,
@@ -42,6 +44,7 @@ class SmartTunRuntime:
         self.config_manager = ConfigManager(config_path)
         if v2rayn_dir_override:
             self.config_manager.config.v2rayn_dir = v2rayn_dir_override
+        self.identity_resolver = get_default_identity_resolver()
 
         self._listeners_lock = threading.Lock()
         self._listeners: list[EventListener] = []
@@ -82,6 +85,13 @@ class SmartTunRuntime:
                 pass
 
     def _on_recommendation(self, report: DiagnosisReport) -> None:
+        if report.identity is None:
+            try:
+                report.identity = self.resolve_app_identity(report.exe_name, report.exe_path)
+                if not report.exe_path and report.identity.exe_path:
+                    report.exe_path = report.identity.exe_path
+            except Exception:
+                pass
         self._broadcast("recommendation", report.model_dump())
 
     def _on_flow(self, event: FlowEvent) -> None:
@@ -309,6 +319,11 @@ class SmartTunRuntime:
                 ],
                 updated_at=time.time(),
             )
+        report.identity = await asyncio.to_thread(
+            self.resolve_app_identity, report.exe_name, report.exe_path
+        )
+        if not report.exe_path and report.identity.exe_path:
+            report.exe_path = report.identity.exe_path
         return report
 
     def list_running_apps(self) -> list[dict]:
@@ -351,16 +366,33 @@ class SmartTunRuntime:
                 parts = Path(entry["exe_path"]).parent.parts
                 folder_hint = "\\".join(parts[-2:]) if len(parts) >= 2 else str(Path(entry["exe_path"]).parent)
 
+            ident = self.resolve_app_identity(entry["exe_name"], entry["exe_path"])
+            if not entry["exe_path"] and ident.exe_path:
+                entry["exe_path"] = ident.exe_path
+                parts = Path(ident.exe_path).parent.parts
+                folder_hint = "\\".join(parts[-2:]) if len(parts) >= 2 else str(Path(ident.exe_path).parent)
+
             entry["is_user_app"] = not is_system_noise
             entry["folder_hint"] = folder_hint
+            entry["display_name"] = ident.display_name
+            entry["vendor"] = ident.vendor
+            entry["vendor_key"] = ident.vendor_key
+            entry["category"] = ident.category
+            entry["category_label_zh"] = ident.category_label_zh
+            entry["category_label_en"] = ident.category_label_en
             items.append(entry)
 
         # 用户软件排最前面，其次按名称排序
         items.sort(key=lambda x: (not x["is_user_app"], x["exe_name"]))
         return items
 
+    def resolve_app_identity(self, exe_name: str, exe_path: str | None = None) -> AppIdentity:
+        """零成本解析任意进程名的真实产品名、厂商、类别与官方图标源。"""
+        resolved_path = exe_path or self.resolve_exe_path(exe_name)
+        return self.identity_resolver.resolve(exe_name, resolved_path)
+
     def resolve_exe_path(self, exe_name: str) -> str | None:
-        """根据进程名查找已知或正在运行的 `.exe` 绝对路径（用于提取真实图标）。"""
+        """根据进程名查找已知、正在运行或 Windows 服务注册表中的 `.exe` 绝对路径。"""
         key = exe_name.strip().lower()
         rule = self.config_manager.config.get_rule(key)
         if rule and rule.exe_path and Path(rule.exe_path).exists():
@@ -376,4 +408,4 @@ class SmartTunRuntime:
                         return p
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
-        return None
+        return self.identity_resolver.resolve_service_exe_path(key)

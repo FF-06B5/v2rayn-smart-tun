@@ -28,6 +28,8 @@ async def test_web_api_status_rules_and_controls(tmp_path: Path) -> None:
         assert home.status_code == 200
         assert "SmartTun — v2rayN 智能接管" in home.text
         assert token in home.text
+        assert "__SMARTTUN_BOOT__" not in home.text
+        assert token[:10] in home.text
         assert "script-src 'self'" in home.headers["content-security-policy"]
         assert home.headers["x-frame-options"] == "DENY"
         assert home.headers["x-content-type-options"] == "nosniff"
@@ -89,6 +91,8 @@ async def test_web_api_status_rules_and_controls(tmp_path: Path) -> None:
         rules = (await client.get("/api/rules", headers=auth)).json()
         assert len(rules) == 1
         assert rules[0]["policy"] == "force_proxy"
+        assert rules[0]["identity"]["vendor_key"] == "discord"
+        assert rules[0]["identity"]["display_name"]
 
         # 切换为直连加速
         await client.post(
@@ -235,5 +239,33 @@ async def test_setup_driver_endpoint_requires_token_and_passes_proxy(
         assert body["ok"] is True
         assert body["dll_path"].endswith("WinDivert.dll")
         assert captured["proxy_url"] == f"http://{runtime.config_manager.config.upstream_host}:{runtime.config_manager.config.upstream_port}"
+
+    runtime.stop()
+
+
+@pytest.mark.asyncio
+async def test_restart_endpoint_requires_token_and_triggers_relaunch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = SmartTunRuntime(config_path=tmp_path / "config.json", auto_detect_v2rayn=False)
+    shutdown_called: list[bool] = []
+    app = create_app(runtime, on_shutdown=lambda: shutdown_called.append(True))
+    token = app.state.session_token
+    launched: list[tuple[Path, bool]] = []
+
+    def _fake_relaunch(project_root: Path, *, companion: bool = False) -> bool:
+        launched.append((project_root, companion))
+        return True
+
+    monkeypatch.setattr("smarttun.web.server.relaunch_current_app", _fake_relaunch)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:17890") as client:
+        assert (await client.post("/api/control/restart")).status_code == 403
+        resp = await client.post("/api/control/restart", headers={"X-SmartTun-Token": token})
+        assert resp.status_code == 200
+        assert resp.json() == {"restarting": True}
+        assert len(launched) == 1
+        assert launched[0][1] is False
 
     runtime.stop()

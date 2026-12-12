@@ -157,6 +157,14 @@ def launch_detached_desktop(project_root: Path, cli_args: list[str]) -> bool:
         return False
 
 
+def relaunch_current_app(project_root: Path, *, companion: bool = False) -> bool:
+    """平滑重启当前 SmartTun 实例（若当前已是管理员权限，子进程会自动继承管理员权限且免 UAC 弹窗）。"""
+    args = ["start", "--foreground", "--replace"]
+    if companion:
+        args.append("--companion")
+    return launch_detached_desktop(project_root, args)
+
+
 def run_companion_task_now() -> bool:
     """立即触发一次已注册的 Windows 伴生计划任务，让伴生模式在当前会话无需重启即刻生效。"""
     if sys.platform != "win32":

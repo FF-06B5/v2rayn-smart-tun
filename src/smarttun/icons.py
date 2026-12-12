@@ -121,6 +121,160 @@ def render_favicon_png_bytes() -> bytes:
     return buf.getvalue()
 
 
+def _render_vendor_brand_png(vendor_key: str, size: int = 32) -> bytes | None:
+    """当后台服务被系统目录权限隔离无法读取文件图标时，绘制 4 倍抗锯齿高辨识度厂商徽标。"""
+    key = (vendor_key or "").strip().lower()
+    if not key:
+        return None
+
+    scale = 4
+    s = size * scale
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    pad = int(s * 0.06)
+    rad = int(s * 0.24)
+
+    if key == "nvidia":
+        # NVIDIA 标志性翠绿底 + 几何旋眼轮廓
+        draw.rounded_rectangle((pad, pad, s - pad, s - pad), radius=rad, fill=(118, 185, 0, 255))
+        w = max(4, int(s * 0.075))
+        draw.arc((int(s * 0.16), int(s * 0.22), int(s * 0.84), int(s * 0.78)), 195, 345, fill=(255, 255, 255, 255), width=w)
+        draw.arc((int(s * 0.22), int(s * 0.28), int(s * 0.78), int(s * 0.74)), 15, 165, fill=(255, 255, 255, 255), width=w)
+        draw.ellipse((int(s * 0.39), int(s * 0.39), int(s * 0.61), int(s * 0.61)), fill=(255, 255, 255, 255))
+        draw.ellipse((int(s * 0.45), int(s * 0.45), int(s * 0.55), int(s * 0.55)), fill=(118, 185, 0, 255))
+    elif key == "intel":
+        # Intel 品牌蓝底 + 经典居中 "intel" 标
+        draw.rounded_rectangle((pad, pad, s - pad, s - pad), radius=rad, fill=(0, 113, 197, 255))
+        try:
+            font = ImageFont.truetype("segoeuib.ttf", int(s * 0.34))
+        except Exception:
+            font = ImageFont.load_default()
+        label = "intel"
+        bbox = draw.textbbox((0, 0), label, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        draw.text(((s - tw) / 2 - bbox[0], (s - th) / 2 - bbox[1]), label, fill=(255, 255, 255, 255), font=font)
+    elif key == "xbox":
+        # Xbox 标志性深绿圆球 + 交叉白弧 X
+        draw.ellipse((pad, pad, s - pad, s - pad), fill=(16, 124, 16, 255))
+        w = max(5, int(s * 0.10))
+        draw.line([(int(s * 0.28), int(s * 0.27)), (int(s * 0.72), int(s * 0.73))], fill=(255, 255, 255, 245), width=w)
+        draw.line([(int(s * 0.72), int(s * 0.27)), (int(s * 0.28), int(s * 0.73))], fill=(255, 255, 255, 245), width=w)
+        # 用外框圆环修饰交叉边缘
+        draw.ellipse((pad, pad, s - pad, s - pad), outline=(16, 124, 16, 255), width=max(4, int(s * 0.06)))
+    elif key == "microsoft":
+        # Microsoft 四色方块微标
+        draw.rounded_rectangle((pad, pad, s - pad, s - pad), radius=rad, fill=(243, 246, 251, 255), outline=(203, 213, 225, 255), width=scale)
+        g = int(s * 0.05)
+        m = s // 2
+        q1 = int(s * 0.22)
+        q2 = int(s * 0.78)
+        draw.rectangle((q1, q1, m - g // 2, m - g // 2), fill=(242, 80, 34, 255))
+        draw.rectangle((m + g // 2, q1, q2, m - g // 2), fill=(127, 186, 0, 255))
+        draw.rectangle((q1, m + g // 2, m - g // 2, q2), fill=(0, 164, 239, 255))
+        draw.rectangle((m + g // 2, m + g // 2, q2, q2), fill=(255, 185, 0, 255))
+    elif key == "amd":
+        # AMD 红底白色几何标
+        draw.rounded_rectangle((pad, pad, s - pad, s - pad), radius=rad, fill=(237, 28, 36, 255))
+        draw.polygon(
+            [
+                (int(s * 0.25), int(s * 0.25)),
+                (int(s * 0.75), int(s * 0.25)),
+                (int(s * 0.75), int(s * 0.75)),
+                (int(s * 0.58), int(s * 0.58)),
+                (int(s * 0.58), int(s * 0.42)),
+                (int(s * 0.42), int(s * 0.42)),
+            ],
+            fill=(255, 255, 255, 255),
+        )
+        draw.polygon(
+            [
+                (int(s * 0.25), int(s * 0.54)),
+                (int(s * 0.42), int(s * 0.54)),
+                (int(s * 0.42), int(s * 0.75)),
+                (int(s * 0.25), int(s * 0.75)),
+            ],
+            fill=(255, 255, 255, 255),
+        )
+    elif key == "adobe":
+        # Adobe 红底白字 A
+        draw.rounded_rectangle((pad, pad, s - pad, s - pad), radius=rad, fill=(235, 16, 0, 255))
+        draw.polygon(
+            [(int(s * 0.24), int(s * 0.76)), (int(s * 0.44), int(s * 0.24)), (int(s * 0.24), int(s * 0.24))],
+            fill=(255, 255, 255, 255),
+        )
+        draw.polygon(
+            [(int(s * 0.76), int(s * 0.76)), (int(s * 0.56), int(s * 0.24)), (int(s * 0.76), int(s * 0.24))],
+            fill=(255, 255, 255, 255),
+        )
+        draw.polygon(
+            [(int(s * 0.50), int(s * 0.46)), (int(s * 0.62), int(s * 0.76)), (int(s * 0.52), int(s * 0.76)), (int(s * 0.48), int(s * 0.65)), (int(s * 0.41), int(s * 0.65))],
+            fill=(255, 255, 255, 255),
+        )
+    else:
+        # 其余知名厂商（Steam / Epic / Riot / Razer / Logitech / ASUS / Google / Apple / Docker / Git 等）使用品牌专属色标
+        brand_styles: dict[str, tuple[tuple[int, int, int], str]] = {
+            "steam": ((23, 26, 33), "ST"),
+            "epic": ((42, 42, 42), "EG"),
+            "riot": ((209, 54, 57), "RG"),
+            "ea": ((255, 71, 71), "EA"),
+            "ubisoft": ((0, 112, 255), "UB"),
+            "blizzard": ((0, 154, 228), "BZ"),
+            "razer": ((68, 214, 44), "RZ"),
+            "logitech": ((0, 184, 252), "LG"),
+            "asus": ((0, 83, 155), "AS"),
+            "corsair": ((245, 197, 24), "CR"),
+            "realtek": ((14, 116, 144), "RT"),
+            "lenovo": ((226, 35, 26), "LN"),
+            "google": ((66, 133, 244), "G"),
+            "discord": ((88, 101, 242), "DC"),
+            "spotify": ((29, 185, 84), "SP"),
+            "telegram": ((38, 165, 228), "TG"),
+            "apple": ((51, 65, 85), "AP"),
+            "jetbrains": ((254, 49, 93), "JB"),
+            "docker": ((29, 99, 237), "DK"),
+            "git": ((240, 80, 51), "Git"),
+            "vmware": ((243, 139, 0), "VM"),
+            "tencent": ((7, 193, 96), "TX"),
+            "bytedance": ((37, 99, 235), "BD"),
+        }
+        style = brand_styles.get(key)
+        if style is None:
+            return None
+        bg, tag = style
+        draw.rounded_rectangle((pad, pad, s - pad, s - pad), radius=rad, fill=(bg[0], bg[1], bg[2], 255))
+        text_color = (15, 23, 42, 255) if key in ("corsair", "razer") else (255, 255, 255, 255)
+        fsize = int(s * (0.48 if len(tag) == 1 else (0.36 if len(tag) == 2 else 0.30)))
+        try:
+            font = ImageFont.truetype("segoeuib.ttf", fsize)
+        except Exception:
+            font = ImageFont.load_default()
+        bbox = draw.textbbox((0, 0), tag, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        draw.text(((s - tw) / 2 - bbox[0], (s - th) / 2 - bbox[1]), tag, fill=text_color, font=font)
+
+    out = img.resize((size, size), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    out.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _load_image_file_icon_png(file_path: str, size: int = 32) -> bytes | None:
+    """直接读取本地 `.ico` / `.png` 图标文件并缩放到目标尺寸。"""
+    p = Path(file_path)
+    if not p.exists() or p.suffix.lower() not in (".ico", ".png"):
+        return None
+    try:
+        with Image.open(p) as opened:
+            rgba = opened.convert("RGBA")
+            if rgba.size != (size, size):
+                rgba = rgba.resize((size, size), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            rgba.save(buf, format="PNG")
+            return buf.getvalue()
+    except Exception:
+        return None
+
+
 def _render_monogram_png(exe_name: str, size: int = 32) -> bytes:
     """当目标进程无法提取内嵌图标时，生成高质感彩色首字母圆角图标。"""
     clean = (exe_name or "?").removesuffix(".exe").strip()
@@ -160,8 +314,8 @@ def _render_monogram_png(exe_name: str, size: int = 32) -> bytes:
     return buf.getvalue()
 
 
-def _extract_windows_exe_icon_png(exe_path: str, size: int = 32) -> bytes | None:
-    """纯 Win32 API (`ExtractIconExW` + `GetDIBits`) 从任意 `.exe` 提取真实高清 RGBA 图标。"""
+def _extract_windows_exe_icon_png(exe_path: str, size: int = 32, *, icon_index: int = 0) -> bytes | None:
+    """纯 Win32 API (`ExtractIconExW` + `GetDIBits`) 从任意 `.exe`/`.dll` 提取真实高清 RGBA 图标。"""
     if sys.platform != "win32" or not exe_path or not Path(exe_path).exists():
         return None
 
@@ -234,7 +388,9 @@ def _extract_windows_exe_icon_png(exe_path: str, size: int = 32) -> bytes | None
     gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
 
     hicon_large = ctypes.c_void_p(0)
-    count = shell32.ExtractIconExW(exe_path, 0, ctypes.byref(hicon_large), None, 1)
+    count = shell32.ExtractIconExW(exe_path, int(icon_index), ctypes.byref(hicon_large), None, 1)
+    if (count == 0 or not hicon_large.value) and icon_index != 0:
+        count = shell32.ExtractIconExW(exe_path, 0, ctypes.byref(hicon_large), None, 1)
     if count == 0 or not hicon_large.value:
         return None
 
@@ -295,15 +451,39 @@ def _extract_windows_exe_icon_png(exe_path: str, size: int = 32) -> bytes | None
         user32.DestroyIcon(hicon_large)
 
 
-def get_exe_icon_png(exe_name: str, exe_path: str | None = None, *, size: int = 32) -> bytes:
-    """获取软件真实 `.exe` 图标 PNG（带内存缓存，提取不到时自动回退高质感首字母图标）。"""
-    cache_key = f"{(exe_path or exe_name).lower()}:{size}"
+def get_exe_icon_png(
+    exe_name: str,
+    exe_path: str | None = None,
+    *,
+    size: int = 32,
+    icon_source_path: str | None = None,
+    icon_index: int = 0,
+    vendor_key: str = "",
+) -> bytes:
+    """获取软件真实图标 PNG：优先自身 .exe -> 同套件/注册表官方图标 -> 厂商高辨识度徽标 -> 首字母兜底。"""
+    cache_key = f"{(exe_path or exe_name).lower()}|{(icon_source_path or '').lower()}:{icon_index}:{vendor_key.lower()}:{size}"
     with _EXE_ICON_CACHE_LOCK:
         cached = _EXE_ICON_PNG_CACHE.get(cache_key)
         if cached is not None:
             return cached
 
-    png = _extract_windows_exe_icon_png(exe_path, size=size) if exe_path else None
+    png: bytes | None = None
+    for candidate_path, candidate_idx in (
+        (exe_path, 0),
+        (icon_source_path, icon_index),
+    ):
+        if not candidate_path:
+            continue
+        suf = Path(candidate_path).suffix.lower()
+        if suf in (".ico", ".png"):
+            png = _load_image_file_icon_png(candidate_path, size=size)
+        elif suf in (".exe", ".dll"):
+            png = _extract_windows_exe_icon_png(candidate_path, size=size, icon_index=candidate_idx)
+        if png is not None:
+            break
+
+    if png is None and vendor_key:
+        png = _render_vendor_brand_png(vendor_key, size=size)
     if png is None:
         png = _render_monogram_png(exe_name, size=size)
 

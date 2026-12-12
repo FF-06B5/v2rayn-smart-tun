@@ -4,10 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="smarttun-token" content="__SMARTTUN_TOKEN__" />
+  <meta name="smarttun-boot" content="__SMARTTUN_BOOT__" />
   <title>SmartTun — v2rayN 智能接管</title>
   <link rel="icon" type="image/png" href="/favicon.png" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=__SMARTTUN_BOOT__" />
 </head>
 <body>
   <div class="desktop-frame">
@@ -100,9 +101,10 @@
               </div>
             </div>
             <div class="hero-actions">
-              <button class="btn btn-soft hidden" id="btnProbeNow" data-i18n="btnProbe">重新探测</button>
-              <button class="btn btn-primary hidden" id="btnElevate" data-i18n="btnElevate">以管理员重启</button>
-              <button class="btn btn-soft" id="btnTogglePause" data-i18n="btnPause">暂停</button>
+              <button type="button" class="btn btn-soft hidden" id="btnProbeNow" data-i18n="btnProbe">重新探测</button>
+              <button type="button" class="btn btn-primary hidden" id="btnElevate" data-i18n="btnElevate">以管理员重启</button>
+              <button type="button" class="btn btn-soft" id="btnTogglePause" data-i18n="btnPause">暂停</button>
+              <button type="button" class="btn btn-soft" id="btnRestart" data-i18n="btnRestart" data-i18n-title="btnRestartTitle" title="平滑重启 SmartTun">重启</button>
             </div>
           </section>
 
@@ -300,7 +302,7 @@
     </div>
   </div>
 
-  <script src="/static/i18n.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/i18n.js?v=__SMARTTUN_BOOT__"></script>
+  <script src="/static/app.js?v=__SMARTTUN_BOOT__"></script>
 </body>
 </html>

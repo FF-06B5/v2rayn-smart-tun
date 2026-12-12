@@ -934,20 +934,91 @@ input:focus,
 .rec-name-wrap {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .rec-exe-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   object-fit: contain;
+  flex-shrink: 0;
+}
+
+.rec-title-col,
+.app-title-col {
+  min-width: 0;
+}
+
+.rec-title-line,
+.app-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .app-title {
   font-size: 0.89rem;
   font-weight: 700;
   color: var(--text);
+}
+
+.app-exe-pill {
+  font-size: 0.71rem;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  color: var(--muted);
+  background: rgba(15, 23, 42, 0.05);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.rec-subline {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  margin-top: 1px;
+}
+
+.cat-badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.cat-badge.cat-driver_service {
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+}
+
+.cat-badge.cat-system_store {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+.cat-badge.cat-game_platform {
+  background: rgba(124, 58, 237, 0.12);
+  color: #6d28d9;
+}
+
+.cat-badge.cat-creative_dev {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+.rec-identity-hint {
+  margin-top: 7px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.035);
+  font-size: 0.76rem;
+  color: var(--text-2);
+  line-height: 1.4;
 }
 
 .app-live-meta {

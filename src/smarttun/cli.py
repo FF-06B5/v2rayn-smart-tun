@@ -252,8 +252,8 @@ def cmd_start(
     dashboard_url = f"http://{cfg.web_host}:{web_port}"
 
     if replace:
-        # 提权重启场景：等待旧普通权限进程退出并释放本地控制面板端口（最长 4 秒）
-        wait_until = time.monotonic() + 4.0
+        # 重启或提权重启场景：等待旧进程退出并释放本地控制面板端口与驱动（最长 6 秒）
+        wait_until = time.monotonic() + 6.0
         while time.monotonic() < wait_until:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
                 if probe.connect_ex((cfg.web_host, web_port)) != 0:

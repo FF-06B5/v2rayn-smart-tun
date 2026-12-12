@@ -1,5 +1,8 @@
 const SESSION_TOKEN =
   document.querySelector('meta[name="smarttun-token"]')?.getAttribute("content") || "";
+const BOOT_ID =
+  document.querySelector('meta[name="smarttun-boot"]')?.getAttribute("content") ||
+  SESSION_TOKEN.slice(0, 10);
 
 const I18N = window.SMARTTUN_I18N || { zh: {}, en: {} };
 
@@ -96,9 +99,39 @@ function esc(str) {
     .replaceAll("'", "&#39;");
 }
 
+function formatAppIdentity(exeName, identity) {
+  const cleanExe = String(exeName || "");
+  if (!identity) {
+    return {
+      title: cleanExe,
+      showExeTag: false,
+      vendor: "",
+      catLabel: "",
+      catClass: "",
+      summary: "",
+    };
+  }
+  const display = (identity.display_name || "").trim();
+  const exeStem = cleanExe.toLowerCase().replace(/\.exe$/i, "");
+  const title = display || cleanExe;
+  const showExeTag = title.toLowerCase() !== cleanExe.toLowerCase() && title.toLowerCase() !== exeStem;
+  const catLabel =
+    state.lang === "en" ? identity.category_label_en || "" : identity.category_label_zh || "";
+  const summary = state.lang === "en" ? identity.summary_en || "" : identity.summary_zh || "";
+  return {
+    title,
+    showExeTag,
+    vendor: (identity.vendor || "").trim(),
+    catLabel,
+    catClass: identity.category || "app",
+    summary,
+  };
+}
+
 function appIconUrl(exeName, exePath) {
   const params = new URLSearchParams({ exe: exeName || "" });
   if (exePath) params.set("path", exePath);
+  if (BOOT_ID) params.set("v", BOOT_ID);
   return `/api/app-icon?${params.toString()}`;
 }
 
@@ -290,6 +323,12 @@ function renderRules() {
       }
 
       const exeAttr = esc(r.exe_name);
+      const idInfo = formatAppIdentity(r.exe_name, r.identity);
+      const subExeBadge = idInfo.showExeTag
+        ? `<span class="app-exe-pill">${exeAttr}</span>`
+        : idInfo.vendor && idInfo.vendor.toLowerCase() !== idInfo.title.toLowerCase()
+          ? `<span class="app-exe-pill">${esc(idInfo.vendor)}</span>`
+          : "";
 
       return `
         <div class="app-card">
@@ -299,8 +338,11 @@ function renderRules() {
                 <img class="app-exe-icon" src="${esc(appIconUrl(r.exe_name, r.exe_path))}" alt="" loading="lazy" />
                 <span class="${dotClass}"></span>
               </div>
-              <div>
-                <div class="app-title">${exeAttr}</div>
+              <div class="app-title-col">
+                <div class="app-title-line">
+                  <span class="app-title">${esc(idInfo.title)}</span>
+                  ${subExeBadge}
+                </div>
                 <div class="${metaClass}">${esc(metaText)}</div>
               </div>
             </div>
@@ -369,6 +411,7 @@ function renderRecommendations() {
     .map((r) => {
       const exeAttr = esc(r.exe_name);
       const pathAttr = esc(r.exe_path || "");
+      const idInfo = formatAppIdentity(r.exe_name, r.identity);
       const reasons = (r.reasons || []).map((x) => `<li>${esc(x)}</li>`).join("");
       const evRows = (r.evidences || [])
         .slice(-6)
@@ -380,15 +423,25 @@ function renderRecommendations() {
         )
         .join("");
 
+      const metaSubParts = [r.exe_name];
+      if (idInfo.vendor) metaSubParts.push(idInfo.vendor);
+
       return `
         <div class="rec-card">
           <div class="rec-top">
             <div class="rec-name-wrap">
               <img class="rec-exe-icon" src="${esc(appIconUrl(r.exe_name, r.exe_path))}" alt="" loading="lazy" />
-              <span class="rec-name">${exeAttr}</span>
+              <div class="rec-title-col">
+                <div class="rec-title-line">
+                  <span class="rec-name">${esc(idInfo.title)}</span>
+                  ${idInfo.catLabel ? `<span class="cat-badge cat-${esc(idInfo.catClass)}">${esc(idInfo.catLabel)}</span>` : ""}
+                </div>
+                <div class="rec-subline">${esc(metaSubParts.join(" · "))}</div>
+              </div>
             </div>
             <span class="rec-score">${esc(t("riskScore", { score: r.score }))}</span>
           </div>
+          ${idInfo.summary ? `<div class="rec-identity-hint">${esc(idInfo.summary)}</div>` : ""}
           <ul class="rec-reasons">${reasons}</ul>
           <details class="ev-details">
             <summary>${esc(t("viewEvidence", { n: (r.evidences || []).length }))}</summary>
@@ -467,7 +520,8 @@ async function updateRuleField(exeName, field, value) {
   const existing = state.rules.find((r) => r.exe_name === exeName);
   if (!existing) return;
   try {
-    const updated = { ...existing, [field]: value };
+    const { identity: _ignoredIdentity, ...cleanRule } = existing;
+    const updated = { ...cleanRule, [field]: value };
     await api("/api/rules", { method: "POST", body: JSON.stringify(updated) });
     await refreshAll();
   } catch (err) {
@@ -593,6 +647,10 @@ function renderPickerList() {
     if (!query) return true;
     return (
       app.exe_name.toLowerCase().includes(query) ||
+      (app.display_name || "").toLowerCase().includes(query) ||
+      (app.vendor || "").toLowerCase().includes(query) ||
+      (app.category_label_zh || "").toLowerCase().includes(query) ||
+      (app.category_label_en || "").toLowerCase().includes(query) ||
       (app.folder_hint || "").toLowerCase().includes(query)
     );
   });
@@ -616,14 +674,22 @@ function renderPickerList() {
     .slice(0, 60)
     .map((app) => {
       const managed = managedSet.has(app.exe_name.toLowerCase());
+      const primaryName = (app.display_name || "").trim() || app.exe_name;
       const subParts = [];
-      if (app.folder_hint) subParts.push(app.folder_hint);
+      if (primaryName.toLowerCase() !== app.exe_name.toLowerCase()) {
+        subParts.push(app.exe_name);
+      }
+      if (app.vendor && !primaryName.toLowerCase().includes(app.vendor.toLowerCase())) {
+        subParts.push(app.vendor);
+      } else if (app.folder_hint) {
+        subParts.push(app.folder_hint);
+      }
       if (app.pid_count > 1) subParts.push(t("pickerProcsUnit", { n: app.pid_count }));
       return `
         <button type="button" class="picker-item" data-exe="${esc(app.exe_name)}" data-path="${esc(app.exe_path || "")}">
           <img class="picker-item-icon" src="${esc(appIconUrl(app.exe_name, app.exe_path))}" alt="" loading="lazy" />
           <div class="picker-item-info">
-            <div class="picker-item-name">${esc(app.exe_name)}</div>
+            <div class="picker-item-name">${esc(primaryName)}</div>
             <div class="picker-item-sub">${esc(subParts.join(" · ") || t("pickerSysProc"))}</div>
           </div>
           ${managed ? `<span class="picker-managed-tag">${esc(t("pickerManaged"))}</span>` : ""}
@@ -818,12 +884,25 @@ document.getElementById("doctorForm").addEventListener("submit", async (e) => {
       body: JSON.stringify({ exe_name: exe, duration }),
     });
     const exeAttr = esc(r.exe_name);
+    const idInfo = formatAppIdentity(r.exe_name, r.identity);
     const reasons = (r.reasons || []).map((x) => `<li>${esc(x)}</li>`).join("");
+    const metaSubParts = [r.exe_name];
+    if (idInfo.vendor) metaSubParts.push(idInfo.vendor);
     box.innerHTML = `
       <div class="rec-top">
-        <span class="rec-name">${exeAttr}</span>
+        <div class="rec-name-wrap">
+          <img class="rec-exe-icon" src="${esc(appIconUrl(r.exe_name, r.exe_path))}" alt="" />
+          <div class="rec-title-col">
+            <div class="rec-title-line">
+              <span class="rec-name">${esc(idInfo.title)}</span>
+              ${idInfo.catLabel ? `<span class="cat-badge cat-${esc(idInfo.catClass)}">${esc(idInfo.catLabel)}</span>` : ""}
+            </div>
+            <div class="rec-subline">${esc(metaSubParts.join(" · "))}</div>
+          </div>
+        </div>
         <span class="rec-score">${esc(r.verdict)} · ${r.score}/100</span>
       </div>
+      ${idInfo.summary ? `<div class="rec-identity-hint">${esc(idInfo.summary)}</div>` : ""}
       <ul class="rec-reasons">${reasons}</ul>
       <div class="rec-actions">
         <button type="button" class="btn btn-sm btn-green" data-action="quick-policy" data-exe="${exeAttr}" data-val="smart_proxy">${esc(t("doctorSetSmart"))}</button>
@@ -897,6 +976,23 @@ document.getElementById("btnProbeNow").addEventListener("click", async () => {
 
 document.getElementById("btnElevate").addEventListener("click", async () => {
   await api("/api/control/elevate", { method: "POST" });
+});
+
+document.getElementById("btnRestart").addEventListener("click", async () => {
+  const btn = document.getElementById("btnRestart");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = t("btnRestarting");
+  }
+  try {
+    await api("/api/control/restart", { method: "POST" });
+  } catch (err) {
+    showTransientAlert(t("errOp", { err: err.message }));
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = t("btnRestart");
+    }
+  }
 });
 
 let nativeInitialized = false;

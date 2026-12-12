@@ -38,6 +38,7 @@ from smarttun.interceptor.driver_setup import (
 from smarttun.launcher import (
     install_companion_task,
     is_companion_task_installed,
+    relaunch_current_app,
     uninstall_companion_task,
 )
 from smarttun.models import AppPolicy, AppRule
@@ -273,7 +274,12 @@ def create_app(
         index_html = STATIC_DIR / "index.html"
         if not index_html.exists():
             raise HTTPException(status_code=404, detail="Web UI static files missing")
-        rendered = index_html.read_text(encoding="utf-8").replace("__SMARTTUN_TOKEN__", session_token)
+        boot_id = session_token[:10]
+        rendered = (
+            index_html.read_text(encoding="utf-8")
+            .replace("__SMARTTUN_TOKEN__", session_token)
+            .replace("__SMARTTUN_BOOT__", boot_id)
+        )
         return HTMLResponse(content=rendered, headers={"Cache-Control": "no-store"})
 
     @app.get("/favicon.ico")
@@ -301,12 +307,20 @@ def create_app(
                 p = Path(stripped)
                 if p.suffix.lower() == ".exe" and p.exists():
                     safe_path = str(p)
-        resolved = safe_path or await asyncio.to_thread(runtime.resolve_exe_path, exe)
-        png = await asyncio.to_thread(get_exe_icon_png, exe, resolved, size=32)
+        identity = await asyncio.to_thread(runtime.resolve_app_identity, exe, safe_path)
+        png = await asyncio.to_thread(
+            get_exe_icon_png,
+            exe,
+            identity.exe_path or safe_path,
+            size=32,
+            icon_source_path=identity.icon_source_path,
+            icon_index=identity.icon_index,
+            vendor_key=identity.vendor_key,
+        )
         return Response(
             content=png,
             media_type="image/png",
-            headers={"Cache-Control": "public, max-age=3600"},
+            headers={"Cache-Control": "private, max-age=600"},
         )
 
     @app.post("/api/window/show")
@@ -346,23 +360,42 @@ def create_app(
             "rule_count": len(cfg.rules),
         }
 
+    def _enrich_reports(reports: list[Any]) -> list[dict[str, Any]]:
+        enriched: list[dict[str, Any]] = []
+        for r in reports:
+            ident = runtime.resolve_app_identity(r.exe_name, r.exe_path)
+            r.identity = ident
+            if not r.exe_path and ident.exe_path:
+                r.exe_path = ident.exe_path
+            enriched.append(r.model_dump())
+        return enriched
+
     @app.get("/api/recommendations")
     async def get_recommendations() -> list[dict[str, Any]]:
         reports = await asyncio.to_thread(
             runtime.engine.analyzer.list_reports, only_recommendations=True
         )
-        return [r.model_dump() for r in reports]
+        return await asyncio.to_thread(_enrich_reports, reports)
 
     @app.get("/api/reports")
     async def get_reports() -> list[dict[str, Any]]:
         reports = await asyncio.to_thread(runtime.engine.analyzer.list_reports)
-        return [r.model_dump() for r in reports]
+        return await asyncio.to_thread(_enrich_reports, reports)
 
     @app.get("/api/rules")
     async def get_rules() -> list[dict[str, Any]]:
-        rules = list(runtime.config_manager.config.rules.values())
-        rules.sort(key=lambda r: r.exe_name)
-        return [r.model_dump() for r in rules]
+        def _build_rules() -> list[dict[str, Any]]:
+            rules = list(runtime.config_manager.config.rules.values())
+            rules.sort(key=lambda r: r.exe_name)
+            items: list[dict[str, Any]] = []
+            for r in rules:
+                ident = runtime.resolve_app_identity(r.exe_name, r.exe_path)
+                data = r.model_dump()
+                data["identity"] = ident.model_dump()
+                items.append(data)
+            return items
+
+        return await asyncio.to_thread(_build_rules)
 
     @app.post("/api/rules")
     async def upsert_rule(req: PolicyQuickRequest) -> dict[str, Any]:
@@ -482,6 +515,20 @@ def create_app(
             loop = asyncio.get_running_loop()
             loop.call_later(0.15, on_shutdown)
         return {"launched": ok}
+
+    @app.post("/api/control/restart")
+    async def restart_app() -> dict[str, Any]:
+        """平滑重启当前 SmartTun 进程（保持当前权限与伴生模式，自动刷新新版本与图标缓存）。"""
+        project_root = (
+            Path(sys.executable).parent
+            if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parents[3]
+        )
+        ok = relaunch_current_app(project_root, companion=runtime.companion_mode)
+        if ok and on_shutdown is not None:
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.15, on_shutdown)
+        return {"restarting": ok}
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket) -> None:

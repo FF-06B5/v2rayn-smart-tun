@@ -12,12 +12,13 @@ from __future__ import annotations
 import sys
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 import pystray
 
 from smarttun.icons import render_app_icon_rgba
 from smarttun.interceptor.driver_setup import is_admin, relaunch_as_admin
-from smarttun.launcher import open_dashboard_window
+from smarttun.launcher import open_dashboard_window, relaunch_current_app
 from smarttun.runtime import SmartTunRuntime
 
 
@@ -120,6 +121,15 @@ class SmartTunTray:
         if relaunch_as_admin(relaunch_args):
             self._quit(_icon, _item)
 
+    def _restart(self, _icon: pystray.Icon, _item: pystray.MenuItem) -> None:
+        project_root = (
+            Path(sys.executable).parent
+            if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parents[2]
+        )
+        if relaunch_current_app(project_root, companion=self.runtime.companion_mode):
+            self._quit(_icon, _item)
+
     def _quit(self, icon: pystray.Icon, _item: pystray.MenuItem) -> None:
         self.runtime.remove_listener(self._listener)
         icon.stop()
@@ -137,6 +147,7 @@ class SmartTunTray:
         ]
         if not is_admin():
             menu_items.append(pystray.MenuItem("以管理员身份重启（开启接管）", self._elevate))
+        menu_items.append(pystray.MenuItem("重启 SmartTun", self._restart))
         menu_items.append(pystray.Menu.SEPARATOR)
         menu_items.append(pystray.MenuItem("退出 SmartTun", self._quit))
 

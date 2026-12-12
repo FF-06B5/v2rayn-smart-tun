@@ -90,11 +90,38 @@ class EvidenceItem(BaseModel):
     timestamp: float
 
 
+class AppIdentity(BaseModel):
+    """零成本本地算法识别出的软件真实身份、厂商与图标来源。"""
+
+    exe_name: str
+    display_name: str
+    vendor: str = ""
+    vendor_key: str = ""
+    category: Literal[
+        "app",
+        "driver_service",
+        "system_store",
+        "creative_dev",
+        "game_platform",
+        "background_service",
+    ] = "app"
+    category_label_zh: str = ""
+    category_label_en: str = ""
+    summary_zh: str = ""
+    summary_en: str = ""
+    exe_path: str | None = None
+    icon_source_path: str | None = None
+    icon_index: int = 0
+    source: str = "heuristic"
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
 class DiagnosisReport(BaseModel):
     """针对单个软件（含其子进程树）的结构化体检报告。"""
 
     exe_name: str
     exe_path: str | None = None
+    identity: AppIdentity | None = None
     verdict: Literal["needs_intercept", "proxy_ok", "domestic_direct_ok", "inconclusive"]
     recommended_policy: AppPolicy
     confidence: float = Field(ge=0.0, le=1.0)
