@@ -22,6 +22,7 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
+from xml.sax.saxutils import escape as _xml_escape
 
 from smarttun.config import default_runtime_dir
 from smarttun.v2rayn.detector import detect_v2rayn
@@ -280,12 +281,62 @@ def _safe_path_str(p: Path) -> str:
     return s
 
 
-def _vbs_escape(value: str) -> str:
-    return value.replace('"', '""')
-
-
 def _ps_single_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+def _build_companion_task_xml(
+    *,
+    command: str,
+    arguments: str,
+    working_dir: str,
+    user_id: str | None = None,
+) -> str:
+    """生成电池兼容、不限时、带 3 秒登录延迟且直接执行无黑框 GUI 程序的计划任务 XML。"""
+    principal_user = (
+        f"      <UserId>{_xml_escape(user_id)}</UserId>\n" if user_id else ""
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-16"?>\n'
+        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
+        "  <RegistrationInfo>\n"
+        "    <Description>SmartTun v2rayN seamless companion background service</Description>\n"
+        "  </RegistrationInfo>\n"
+        "  <Triggers>\n"
+        "    <LogonTrigger>\n"
+        "      <Enabled>true</Enabled>\n"
+        "      <Delay>PT3S</Delay>\n"
+        "    </LogonTrigger>\n"
+        "  </Triggers>\n"
+        "  <Principals>\n"
+        '    <Principal id="Author">\n'
+        f"{principal_user}"
+        "      <LogonType>InteractiveToken</LogonType>\n"
+        "      <RunLevel>HighestAvailable</RunLevel>\n"
+        "    </Principal>\n"
+        "  </Principals>\n"
+        "  <Settings>\n"
+        "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n"
+        "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n"
+        "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n"
+        "    <AllowHardTerminate>true</AllowHardTerminate>\n"
+        "    <StartWhenAvailable>true</StartWhenAvailable>\n"
+        "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\n"
+        "    <AllowStartOnDemand>true</AllowStartOnDemand>\n"
+        "    <Enabled>true</Enabled>\n"
+        "    <Hidden>false</Hidden>\n"
+        "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n"
+        "    <Priority>7</Priority>\n"
+        "  </Settings>\n"
+        '  <Actions Context="Author">\n'
+        "    <Exec>\n"
+        f"      <Command>{_xml_escape(command)}</Command>\n"
+        f"      <Arguments>{_xml_escape(arguments)}</Arguments>\n"
+        f"      <WorkingDirectory>{_xml_escape(working_dir)}</WorkingDirectory>\n"
+        "    </Exec>\n"
+        "  </Actions>\n"
+        "</Task>\n"
+    )
 
 
 def install_companion_task(project_root: Path) -> tuple[bool, str]:
@@ -295,28 +346,34 @@ def install_companion_task(project_root: Path) -> tuple[bool, str]:
 
     launchers_dir = default_runtime_dir() / "launchers"
     launchers_dir.mkdir(parents=True, exist_ok=True)
-    vbs_path = launchers_dir / "run_companion_hidden.vbs"
+    xml_path = launchers_dir / "smarttun_companion_task.xml"
 
     if getattr(sys, "frozen", False):
         exe_path = Path(sys.executable)
-        safe_root = _vbs_escape(_safe_path_str(exe_path.parent))
-        safe_exe = _vbs_escape(_safe_path_str(exe_path))
-        run_cmd = f'"""{safe_exe}"" start --companion --no-browser --foreground"'
+        command = _safe_path_str(exe_path)
+        arguments = "start --companion --no-browser --foreground"
+        working_dir = _safe_path_str(exe_path.parent)
     else:
         py_exe = _find_pythonw_or_python()
-        safe_root = _vbs_escape(_safe_path_str(project_root))
-        safe_py = _vbs_escape(_safe_path_str(py_exe))
-        run_cmd = f'"""{safe_py}"" -m smarttun start --companion --no-browser --foreground"'
+        command = _safe_path_str(py_exe)
+        arguments = "-m smarttun start --companion --no-browser --foreground"
+        working_dir = _safe_path_str(project_root)
 
-    # 使用无窗口 VBS 包装器，开机/登录静默后台待机，无黑框闪烁
-    vbs_content = (
-        'Set sh = CreateObject("WScript.Shell")\n'
-        f'sh.CurrentDirectory = "{safe_root}"\n'
-        f"sh.Run {run_cmd}, 0, False\n"
+    domain = os.environ.get("USERDOMAIN", "").strip()
+    username = os.environ.get("USERNAME", "").strip()
+    user_id = f"{domain}\\{username}" if (domain and username) else (username or None)
+
+    # SmartTun.exe (--windowed) 与 pythonw.exe 本身均为无黑框 GUI 程序，直接通过 Task XML 启动：
+    # 1. 无需 wscript.exe / .vbs 中转（更可靠、减少杀软误报、任务管理器直接显示 SmartTun.exe）；
+    # 2. 关闭电池限制与 72 小时超时，笔记本插电/拔电开机都能稳定后台待机。
+    xml_content = _build_companion_task_xml(
+        command=command,
+        arguments=arguments,
+        working_dir=working_dir,
+        user_id=user_id,
     )
-    vbs_path.write_text(vbs_content, encoding="utf-8")
+    xml_path.write_text(xml_content, encoding="utf-16")
 
-    tr_cmd = f'wscript.exe "{vbs_path}"'
     res = _hidden_subprocess_run(
         [
             "schtasks",
@@ -324,12 +381,8 @@ def install_companion_task(project_root: Path) -> tuple[bool, str]:
             "/F",
             "/TN",
             COMPANION_TASK_NAME,
-            "/SC",
-            "ONLOGON",
-            "/RL",
-            "HIGHEST",
-            "/TR",
-            tr_cmd,
+            "/XML",
+            str(xml_path),
         ],
         timeout=10,
     )

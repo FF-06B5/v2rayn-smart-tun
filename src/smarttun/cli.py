@@ -304,12 +304,18 @@ def cmd_start(
         on_shutdown=lambda: shutdown_holder["fn"]() if callable(shutdown_holder["fn"]) else None,
         on_show_window=lambda: show_window_holder["fn"]() if callable(show_window_holder["fn"]) else None,
     )
+    has_tty_stdio = bool(
+        not getattr(sys, "frozen", False)
+        and sys.stdout is not None
+        and sys.stderr is not None
+        and getattr(sys.stdout, "isatty", lambda: False)()
+    )
     uv_config = uvicorn.Config(
         fastapi_app,
         host=cfg.web_host,
         port=web_port,
         log_level="warning",
-        log_config=None if getattr(sys, "frozen", False) else uvicorn.config.LOGGING_CONFIG,
+        log_config=uvicorn.config.LOGGING_CONFIG if has_tty_stdio else None,
     )
     server = uvicorn.Server(uv_config)
 
@@ -434,6 +440,16 @@ def cmd_start(
             desktop_win.hide_or_quit()
 
     runtime.add_listener(_companion_window_listener)
+
+    # 若伴生开机自启时 v2rayN 已经抢先启动运行，在 WebView2 就绪后同样按配置自动弹出主窗口
+    if (
+        effective_companion
+        and no_browser
+        and runtime.config_manager.config.companion_popup_on_v2rayn
+        and runtime.engine.get_stats().running
+        and not is_fullscreen_app_active()
+    ):
+        desktop_win.show_and_focus()
 
     if not no_tray:
         from smarttun.tray import SmartTunTray

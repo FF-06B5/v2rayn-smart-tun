@@ -201,6 +201,8 @@ class SmartTunDesktopWindow:
         self._ico_path = ensure_app_ico(default_runtime_dir())
         self._lock = threading.Lock()
         self._resizing = False
+        self._ready = False
+        self._pending_show = False
 
     def _resolve_hwnd(self) -> int | None:
         if self._hwnd:
@@ -351,20 +353,21 @@ class SmartTunDesktopWindow:
         return None
 
     def show_and_focus(self) -> None:
-        """从托盘或二次启动请求中唤醒并置顶这唯一一个原生窗口。"""
+        """从托盘、伴生唤醒或二次启动请求中唤醒并置顶这唯一一个原生窗口。"""
         with self._lock:
-            if self._window is None:
+            if not self._ready or self._window is None:
+                self._pending_show = True
                 return
+            self._pending_show = False
             try:
                 self._window.show()
                 self._window.restore()
             except Exception:
                 pass
-            if not self._hwnd:
-                self._hwnd = _find_own_hwnd(WINDOW_TITLE)
-            if self._hwnd:
-                _apply_win11_native_chrome(self._hwnd, self._ico_path, dark_mode=self._dark_mode)
-                _bring_hwnd_to_front(self._hwnd)
+            hwnd = self._resolve_hwnd()
+            if hwnd:
+                _apply_win11_native_chrome(hwnd, self._ico_path, dark_mode=self._dark_mode)
+                _bring_hwnd_to_front(hwnd)
 
     def quit(self) -> None:
         self._force_quit = True
@@ -415,8 +418,17 @@ class SmartTunDesktopWindow:
         window.events.closing += _on_closing
         window.events.shown += _on_shown
 
+        def _on_gui_ready() -> None:
+            should_show = False
+            with self._lock:
+                self._ready = True
+                should_show = self._pending_show
+            if should_show:
+                self.show_and_focus()
+
         try:
             webview.start(
+                func=_on_gui_ready,
                 gui="edgechromium",
                 debug=False,
                 private_mode=False,

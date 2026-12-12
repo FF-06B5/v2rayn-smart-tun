@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "v2rayn-smart-tun"
-version = "0.1.4"
+version = "0.1.5"
 description = "v2rayN companion tool: zero-cost proxy-bypass diagnosis and true per-process transparent interception via WinDivert without global TUN."
 readme = "README.md"
 license = { text = "MIT" }

@@ -335,3 +335,30 @@ async def test_v2rayn_node_endpoint_and_silent_task_check(
         si = captured_kwargs.get("startupinfo")
         assert si is not None
         assert getattr(si, "wShowWindow", None) == 0
+
+
+def test_companion_task_xml_and_pending_window_show() -> None:
+    """验证伴生计划任务 XML 电池/超时配置与 XML 转义，以及窗口未就绪前的唤醒事件排队。"""
+    import xml.etree.ElementTree as ET
+
+    from smarttun.desktop_window import SmartTunDesktopWindow
+    from smarttun.launcher import _build_companion_task_xml
+
+    xml_str = _build_companion_task_xml(
+        command=r"C:\Apps\A&B\SmartTun.exe",
+        arguments="start --companion --no-browser --foreground",
+        working_dir=r"C:\Apps\A&B",
+        user_id=r"HOST\Alice",
+    )
+    root = ET.fromstring(xml_str.encode("utf-16"))
+    assert "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" in xml_str
+    assert "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>" in xml_str
+    assert "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>" in xml_str
+    assert "<RunLevel>HighestAvailable</RunLevel>" in xml_str
+    assert "A&amp;B" in xml_str
+    assert root.tag.endswith("Task")
+
+    win = SmartTunDesktopWindow(url="http://127.0.0.1:17890", start_hidden=True)
+    assert win._pending_show is False
+    win.show_and_focus()
+    assert win._pending_show is True

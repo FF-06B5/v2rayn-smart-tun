@@ -41,6 +41,9 @@ try {
         --collect-all "webview" `
         --collect-all "pythonnet" `
         --collect-all "clr_loader" `
+        --collect-all "cffi" `
+        --hidden-import "_cffi_backend" `
+        --hidden-import "cffi" `
         --hidden-import "uvicorn.logging" `
         --hidden-import "uvicorn.loops.auto" `
         --hidden-import "uvicorn.protocols.http.auto" `

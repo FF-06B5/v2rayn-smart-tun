@@ -14,12 +14,14 @@ import traceback
 from pathlib import Path
 
 
-def _ensure_stdio_for_windowed_exe() -> None:
-    """PyInstaller `--windowed` 下 sys.stdout/stderr 为 None，预先重定向避免 Rich/Uvicorn 崩溃。"""
+def _ensure_stdio_for_windowed_exe() -> bool:
+    """无控制台模式（PyInstaller `--windowed` 或 `pythonw.exe`）下 sys.stdout/stderr 为 None，预先重定向避免 Rich/Uvicorn 崩溃。"""
+    was_windowless = sys.stdout is None or sys.stderr is None
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    return was_windowless
 
 
 def _report_frozen_crash(exc: BaseException) -> None:
@@ -46,10 +48,9 @@ def _report_frozen_crash(exc: BaseException) -> None:
 def main() -> None:
     multiprocessing.freeze_support()
     is_frozen = bool(getattr(sys, "frozen", False))
-    if is_frozen:
-        _ensure_stdio_for_windowed_exe()
-        if len(sys.argv) == 1:
-            sys.argv.extend(["start", "--foreground"])
+    was_windowless = _ensure_stdio_for_windowed_exe()
+    if is_frozen and len(sys.argv) == 1:
+        sys.argv.extend(["start", "--foreground"])
 
     try:
         from smarttun.cli import app
@@ -58,7 +59,7 @@ def main() -> None:
     except (SystemExit, KeyboardInterrupt):
         raise
     except Exception as exc:
-        if is_frozen:
+        if is_frozen or was_windowless:
             _report_frozen_crash(exc)
         raise
 
