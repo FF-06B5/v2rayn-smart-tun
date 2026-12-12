@@ -43,7 +43,10 @@ window.SMARTTUN_I18N = {
       "检测到 v2rayN 开启了全局 TUN 模式，建议关闭 v2rayN 自带 TUN 并保持“自动配置系统代理”，由 SmartTun 仅精准接管目标软件。",
     alertTunSync: "已关闭，同步",
     alertNoDriver:
-      "尚未找到 WinDivert 驱动文件，请在终端运行 uv run smarttun setup-driver 一键下载校验。",
+      "尚未安装 WinDivert 官方签名驱动，点击右侧按钮一键自动下载并 SHA-256 校验安装（无需命令行）。",
+    btnInstallDriver: "一键下载驱动",
+    btnInstallingDriver: "正在下载校验...",
+    driverInstallOk: "✓ WinDivert 官方驱动已安装校验完成！",
 
     searchPlaceholder: "搜索运行中的软件，或输入进程名...",
     pickExeTitle: "从电脑浏览选择 .exe 软件",
@@ -191,7 +194,10 @@ window.SMARTTUN_I18N = {
       "v2rayN global TUN mode is currently ON. Disable TUN in v2rayN and keep System Proxy enabled so SmartTun handles only target apps.",
     alertTunSync: "Disabled, Sync",
     alertNoDriver:
-      "WinDivert driver not found. Run `uv run smarttun setup-driver` in terminal to download and verify official binaries.",
+      "Official WinDivert 2.2.2 driver is not installed yet. Click the button to download and SHA-256 verify automatically.",
+    btnInstallDriver: "Install Driver",
+    btnInstallingDriver: "Downloading...",
+    driverInstallOk: "✓ Official WinDivert driver installed & verified!",
 
     searchPlaceholder: "Search running apps or enter process name...",
     pickExeTitle: "Browse local .exe file",

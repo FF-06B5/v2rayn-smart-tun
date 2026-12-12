@@ -1,6 +1,7 @@
 # v2rayn-smart-tun (SmartTun)
 
 [![CI](https://github.com/FF-06B5/v2rayn-smart-tun/actions/workflows/ci.yml/badge.svg)](https://github.com/FF-06B5/v2rayn-smart-tun/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/FF-06B5/v2rayn-smart-tun?label=Download%20EXE&color=2563EB)](https://github.com/FF-06B5/v2rayn-smart-tun/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB.svg)](pyproject.toml)
 
@@ -55,42 +56,42 @@ flowchart LR
 
 ## Quick Start (Windows 10 / 11 x64)
 
-### 1. Install dependencies
-Requires **Python 3.11+** ([uv](https://docs.astral.sh/uv/) recommended).
+### Option 1: Download `SmartTun.exe` (Recommended — Zero Setup)
+
+No Python, no Git, and no PowerShell required:
+
+1. Download the standalone **`SmartTun.exe`** (and optional `SmartTun.exe.sha256`) from **[GitHub Releases](https://github.com/FF-06B5/v2rayn-smart-tun/releases/latest)**.
+2. Turn **OFF** v2rayN's built-in TUN mode while keeping **System Proxy ON**.
+3. **Double-click `SmartTun.exe`** to open the native desktop app (click **中 / EN** in the top bar to switch UI language):
+   * On first launch, click **"Install Driver"** in the top banner — SmartTun automatically downloads the official signed WinDivert 2.2.2 x64 driver (falling back to your local v2rayN proxy if needed) and verifies pinned SHA-256 hashes before saving to `%APPDATA%\v2rayn-smart-tun\runtime\windivert\`.
+   * Click **"Restart as Admin"** to elevate via UAC — once the top banner turns green (**Per-Process Interception Active**), you're ready!
+4. **(Recommended) Enable Seamless Companion Mode**: toggle **Seamless v2rayN Companion Autostart** in *Companion & Settings* so simply launching original `v2rayN.exe` wakes SmartTun automatically within 1–2 seconds and sleeps when v2rayN exits.
+
+---
+
+### Option 2: Run from Source (Developers / CLI)
+
+Requires **Python 3.11+** ([uv](https://docs.astral.sh/uv/) recommended):
 
 ```powershell
 git clone https://github.com/FF-06B5/v2rayn-smart-tun.git
 cd v2rayn-smart-tun
 uv sync
-```
 
-### 2. Verify v2rayN integration (no Admin required)
-```powershell
+# 1. Verify v2rayN port, TUN flag, and offline Country.mmdb (no Admin needed)
 uv run smarttun detect-v2rayn
-```
-Automatically locates your v2rayN installation, reads `guiConfigs/guiNConfig.json` for the local mixed port (default `10808`), checks for conflicting global TUN mode, and reuses `bin/Country.mmdb`.
 
-### 3. Download official signed WinDivert 2.2.2 driver
-```powershell
+# 2. Download & SHA-256 verify official signed WinDivert 2.2.2 driver
 uv run smarttun setup-driver
-```
-> Following open-source transparency best practices, no `.sys` or `.dll` binaries are committed to Git. This command downloads the official WinDivert 2.2.2 x64 release, verifies pinned SHA-256 hashes, and extracts them to `.runtime/windivert/`.
 
-### 4. Launch SmartTun (Native Frameless Desktop App)
-Turn **OFF** v2rayN's built-in TUN mode while keeping **System Proxy ON**, then run in an **Administrator PowerShell**:
-
-```powershell
+# 3. Start in Administrator PowerShell (auto-detaches so you can close the terminal)
 uv run smarttun start
 ```
-SmartTun automatically detaches into a windowless `pythonw.exe` background process — you can close the PowerShell window immediately:
+
+### Desktop Experience Highlights
 * **Native Windows 11 Fluent Light Desktop Window** (Edge WebView2, custom taskbar icon, 8-direction edge/corner resizing, bilingual **中 / EN** switch, hides to tray on close, strictly single-window).
 * **Icon-Rich App Picker**: extracts real `.exe` icons from running desktop apps, filters out noisy `System32` processes by default, and includes a native `📂` `.exe` file browser.
 * **Verified Live Interception Indicator**: probes `127.0.0.1:10808` SOCKS5 handshake every 2 seconds with zero external traffic — starting SmartTun before v2rayN passes traffic safely until v2rayN comes online, then flips green (**Per-Process Interception Active**) within 2 seconds with per-app active status dots.
-
-### 5. Enable Seamless v2rayN Companion Mode (Recommended)
-Toggle **Seamless v2rayN Companion Autostart** in *Companion & Settings* (or run `uv run smarttun enable-companion` as Admin):
-* Activates immediately in the current session and registers a UAC-free Windows logon task;
-* Idles at zero interception while v2rayN is closed, wakes automatically within 1–2s whenever you launch original `v2rayN.exe`, and sleeps back into the tray when v2rayN exits.
 
 ---
 
@@ -126,9 +127,11 @@ uv sync --extra dev
 uv run ruff check src tests
 uv run pytest -v
 
-# Build standalone Windows app (dist/SmartTun/SmartTun.exe)
-uv pip install pyinstaller
+# Build standalone single-file Windows EXE (dist/SmartTun.exe + .sha256)
 .\scripts\build_exe.ps1
+
+# Or portable directory build (dist/SmartTun/SmartTun.exe)
+.\scripts\build_exe.ps1 -Mode onedir
 ```
 
 ---

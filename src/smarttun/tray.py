@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from collections.abc import Callable
 
@@ -115,7 +116,8 @@ class SmartTunTray:
                 pass
 
     def _elevate(self, _icon: pystray.Icon, _item: pystray.MenuItem) -> None:
-        if relaunch_as_admin(["start"]):
+        relaunch_args = ["start", "--foreground", "--replace"] if getattr(sys, "frozen", False) else ["start", "--replace"]
+        if relaunch_as_admin(relaunch_args):
             self._quit(_icon, _item)
 
     def _quit(self, icon: pystray.Icon, _item: pystray.MenuItem) -> None:

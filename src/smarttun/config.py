@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Literal
 
@@ -121,10 +122,11 @@ def default_runtime_dir() -> Path:
     env_dir = os.environ.get("SMARTTUN_RUNTIME_DIR")
     if env_dir:
         return Path(env_dir)
-    # 优先放在项目根目录的 .runtime（便于开发与便携版），否则放 AppData
-    cwd_runtime = Path.cwd() / ".runtime"
-    if (Path.cwd() / "pyproject.toml").exists():
-        return cwd_runtime
+    # 开发态优先放在项目根目录的 .runtime，独立 EXE 统一存放于 AppData
+    if not getattr(sys, "frozen", False):
+        cwd_runtime = Path.cwd() / ".runtime"
+        if (Path.cwd() / "pyproject.toml").exists():
+            return cwd_runtime
     appdata = os.environ.get("APPDATA")
     if appdata:
         return Path(appdata) / "v2rayn-smart-tun" / "runtime"

@@ -129,17 +129,23 @@ def _find_pythonw_or_python() -> Path:
 
 
 def launch_detached_desktop(project_root: Path, cli_args: list[str]) -> bool:
-    """使用 pythonw.exe 完全脱离当前终端进程组启动 SmartTun（关掉 PowerShell 绝不会关掉软件）。"""
+    """脱离当前终端进程组启动 SmartTun（兼容开发态 pythonw.exe 与打包后的 SmartTun.exe）。"""
     if sys.platform != "win32":
         return False
-    py_exe = _find_pythonw_or_python()
     detached_process = 0x00000008
     create_new_process_group = 0x00000200
     create_no_window = 0x08000000
+    if getattr(sys, "frozen", False):
+        cmd = [str(Path(sys.executable)), *cli_args]
+        cwd = str(Path(sys.executable).parent)
+    else:
+        py_exe = _find_pythonw_or_python()
+        cmd = [str(py_exe), "-m", "smarttun", *cli_args]
+        cwd = str(project_root)
     try:
         subprocess.Popen(
-            [str(py_exe), "-m", "smarttun", *cli_args],
-            cwd=str(project_root),
+            cmd,
+            cwd=cwd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -208,16 +214,23 @@ def install_companion_task(project_root: Path) -> tuple[bool, str]:
     launchers_dir = default_runtime_dir() / "launchers"
     launchers_dir.mkdir(parents=True, exist_ok=True)
     vbs_path = launchers_dir / "run_companion_hidden.vbs"
-    py_exe = _find_pythonw_or_python()
 
-    safe_root = _vbs_escape(_safe_path_str(project_root))
-    safe_py = _vbs_escape(_safe_path_str(py_exe))
+    if getattr(sys, "frozen", False):
+        exe_path = Path(sys.executable)
+        safe_root = _vbs_escape(_safe_path_str(exe_path.parent))
+        safe_exe = _vbs_escape(_safe_path_str(exe_path))
+        run_cmd = f'"""{safe_exe}"" start --companion --no-browser --foreground"'
+    else:
+        py_exe = _find_pythonw_or_python()
+        safe_root = _vbs_escape(_safe_path_str(project_root))
+        safe_py = _vbs_escape(_safe_path_str(py_exe))
+        run_cmd = f'"""{safe_py}"" -m smarttun start --companion --no-browser --foreground"'
 
     # 使用无窗口 VBS 包装器，开机/登录静默后台待机，无黑框闪烁
     vbs_content = (
         'Set sh = CreateObject("WScript.Shell")\n'
         f'sh.CurrentDirectory = "{safe_root}"\n'
-        f'sh.Run """{safe_py}"" -m smarttun start --companion --no-browser --foreground", 0, False\n'
+        f"sh.Run {run_cmd}, 0, False\n"
     )
     vbs_path.write_text(vbs_content, encoding="utf-8")
 
@@ -283,15 +296,22 @@ def install_v2rayn_launcher(
         )
 
     v2_exe = v2_dir / "v2rayN.exe"
-    python_exe = _find_pythonw_or_python()
     launchers_dir = default_runtime_dir() / "launchers"
     launchers_dir.mkdir(parents=True, exist_ok=True)
     ps1_path = launchers_dir / "launch_v2rayn_smarttun.ps1"
 
     ps_v2_exe = _ps_single_quote(_safe_path_str(v2_exe))
     ps_v2_dir = _ps_single_quote(_safe_path_str(v2_dir))
-    ps_proj = _ps_single_quote(_safe_path_str(project_root))
-    ps_py = _ps_single_quote(_safe_path_str(python_exe))
+    if getattr(sys, "frozen", False):
+        exe_path = Path(sys.executable)
+        ps_proj = _ps_single_quote(_safe_path_str(exe_path.parent))
+        ps_target = _ps_single_quote(_safe_path_str(exe_path))
+        ps_args_expr = "@('start', '--follow-v2rayn', '--foreground')"
+    else:
+        python_exe = _find_pythonw_or_python()
+        ps_proj = _ps_single_quote(_safe_path_str(project_root))
+        ps_target = _ps_single_quote(_safe_path_str(python_exe))
+        ps_args_expr = "@('-m', 'smarttun', 'start', '--follow-v2rayn', '--foreground')"
 
     ps1_content = f"""# 自动生成：同时启动 v2rayN 与管理员权限 SmartTun（智能 TUN 伴侣）
 $ErrorActionPreference = 'SilentlyContinue'
@@ -299,15 +319,15 @@ $ErrorActionPreference = 'SilentlyContinue'
 $V2Exe = {ps_v2_exe}
 $V2Dir = {ps_v2_dir}
 $ProjectDir = {ps_proj}
-$PythonExe = {ps_py}
+$SmartTunExe = {ps_target}
 
 if (-not (Get-Process -Name 'v2rayN' -ErrorAction SilentlyContinue)) {{
     Start-Process -FilePath $V2Exe -WorkingDirectory $V2Dir
     Start-Sleep -Milliseconds 1500
 }}
 
-$ArgsList = @('-m', 'smarttun', 'start', '--follow-v2rayn', '--foreground')
-Start-Process -FilePath $PythonExe -ArgumentList $ArgsList -WorkingDirectory $ProjectDir -Verb RunAs -WindowStyle Hidden
+$ArgsList = {ps_args_expr}
+Start-Process -FilePath $SmartTunExe -ArgumentList $ArgsList -WorkingDirectory $ProjectDir -Verb RunAs -WindowStyle Hidden
 """
     ps1_path.write_text(ps1_content, encoding="utf-8-sig")
 

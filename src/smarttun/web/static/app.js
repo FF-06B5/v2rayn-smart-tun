@@ -232,8 +232,13 @@ function renderAlerts(statusData) {
       </div>`
     );
   }
-  if (stats.is_admin && !stats.driver_ready) {
-    bars.push(`<div class="alert-bar"><span>⚠ ${esc(t("alertNoDriver"))}</span></div>`);
+  if (!stats.driver_ready) {
+    bars.push(
+      `<div class="alert-bar">
+        <span>⚠ ${esc(t("alertNoDriver"))}</span>
+        <button type="button" class="btn btn-sm btn-primary" data-action="install-driver">${esc(t("btnInstallDriver"))}</button>
+      </div>`
+    );
   }
   stack.innerHTML = bars.join("");
 }
@@ -489,6 +494,24 @@ async function triggerRescan() {
   }
 }
 
+async function installDriverFromUI(btnEl) {
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = t("btnInstallingDriver");
+  }
+  try {
+    await api("/api/control/setup-driver", { method: "POST" });
+    showTransientAlert(t("driverInstallOk"));
+    await refreshAll();
+  } catch (err) {
+    showTransientAlert(t("errOp", { err: err.message }));
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = t("btnInstallDriver");
+    }
+  }
+}
+
 async function refreshAll() {
   const [statusData, recs, rules, flows] = await Promise.all([
     api("/api/status"),
@@ -688,6 +711,8 @@ document.addEventListener("click", (ev) => {
       removeRule(exe);
     } else if (action === "rescan") {
       triggerRescan();
+    } else if (action === "install-driver") {
+      installDriverFromUI(target);
     }
     return;
   }

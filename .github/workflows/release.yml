@@ -1,0 +1,86 @@
+name: Release Windows EXE
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag name when running manually (e.g. v0.1.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --extra dev --python 3.12
+
+      - name: Lint with ruff
+        run: uv run ruff check src tests
+
+      - name: Run test suite
+        run: uv run pytest -v
+
+      - name: Build single-file SmartTun.exe
+        shell: pwsh
+        run: .\scripts\build_exe.ps1 -Mode onefile
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartTun-windows-x64
+          path: |
+            dist/SmartTun.exe
+            dist/SmartTun.exe.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
+          name: SmartTun ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## 简体中文安装说明（双击即用，无需 Python / PowerShell）
+
+            1. 下载下方附件中的 **`SmartTun.exe`**（Windows 10 / 11 x64）。
+            2. 在 **v2rayN** 中关闭内置 TUN 模式、保持系统代理开启。
+            3. 直接双击 **`SmartTun.exe`** 启动原生桌面客户端：
+               - 首次使用在顶部提示栏点击 **「一键下载驱动」**（自动拉取并强制 SHA-256 校验官方 WinDivert 2.2.2 签名驱动）；
+               - 点击 **「以管理员重启」** 启用单进程透明接管；
+               - 可在 **「伴生与设置」** 中打开无感伴生开关，之后只要打开原版 `v2rayN.exe` 即可自动联动唤醒。
+
+            > 校验文件：`SmartTun.exe.sha256`（可使用 `certutil -hashfile SmartTun.exe SHA256` 核对）。
+
+            ---
+
+            ## English Quick Start (Double-Click — No Python Required)
+
+            1. Download **`SmartTun.exe`** (Windows 10 / 11 x64) from Assets below.
+            2. Turn **OFF** v2rayN's built-in TUN mode while keeping System Proxy **ON**.
+            3. Double-click **`SmartTun.exe`** to open the native desktop app:
+               - On first launch, click **"Install Driver"** in the top banner (downloads and verifies pinned SHA-256 hashes of official signed WinDivert 2.2.2);
+               - Click **"Restart as Admin"** to enable per-process transparent interception;
+               - Optionally enable **Seamless v2rayN Companion Autostart** in *Companion & Settings*.
+          files: |
+            dist/SmartTun.exe
+            dist/SmartTun.exe.sha256

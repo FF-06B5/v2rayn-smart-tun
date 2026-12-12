@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import sys
 import threading
 import time
 from pathlib import Path
@@ -209,6 +210,9 @@ def cmd_start(
     follow_v2rayn: bool = typer.Option(
         False, "--follow-v2rayn", help="跟随 v2rayN 生命周期：当 v2rayN 退出时自动关闭 SmartTun"
     ),
+    replace: bool = typer.Option(
+        False, "--replace", hidden=True, help="内部参数：管理员提权重启时等待旧实例退出释放端口"
+    ),
     v2rayn_dir: str | None = typer.Option(None, "--v2rayn-dir", help="手动指定 v2rayN 目录"),
     port: int | None = typer.Option(None, "--port", help="覆盖本地控制面板端口"),
 ) -> None:
@@ -228,6 +232,8 @@ def cmd_start(
             args.append("--companion")
         if follow_v2rayn:
             args.append("--follow-v2rayn")
+        if replace:
+            args.append("--replace")
         if v2rayn_dir:
             args.extend(["--v2rayn-dir", v2rayn_dir])
         if port is not None:
@@ -244,6 +250,15 @@ def cmd_start(
     cfg = runtime.config_manager.config
     web_port = port or cfg.web_port
     dashboard_url = f"http://{cfg.web_host}:{web_port}"
+
+    if replace:
+        # 提权重启场景：等待旧普通权限进程退出并释放本地控制面板端口（最长 4 秒）
+        wait_until = time.monotonic() + 4.0
+        while time.monotonic() < wait_until:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                if probe.connect_ex((cfg.web_host, web_port)) != 0:
+                    break
+            time.sleep(0.15)
 
     # 单实例端口预检：若已有实例运行，直接通知它置顶唤醒唯一窗口
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -293,6 +308,7 @@ def cmd_start(
         host=cfg.web_host,
         port=web_port,
         log_level="warning",
+        log_config=None if getattr(sys, "frozen", False) else uvicorn.config.LOGGING_CONFIG,
     )
     server = uvicorn.Server(uv_config)
 
@@ -439,7 +455,8 @@ def cmd_start(
 @app.command("enable-companion")
 def cmd_enable_companion() -> None:
     """开启无感伴生模式：注册高权限计划任务并立刻在后台拉起伴生守护（免重启生效）。"""
-    ok, msg = install_companion_task(Path.cwd())
+    project_root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd()
+    ok, msg = install_companion_task(project_root)
     if ok:
         started = run_companion_task_now()
         console.print(f"[bold green]✓ {msg}[/bold green]")
@@ -466,7 +483,7 @@ def cmd_install_launcher(
     no_desktop: bool = typer.Option(False, "--no-desktop", help="不创建桌面快捷方式，仅生成脚本"),
 ) -> None:
     """生成“v2rayN + 智能TUN”一键联动启动器（双击即同时启动 v2rayN 与 SmartTun 独立窗口）。"""
-    project_root = Path.cwd()
+    project_root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd()
     try:
         ps1_path, lnk_path = install_v2rayn_launcher(
             project_root,

@@ -204,3 +204,36 @@ async def test_security_guards_block_dns_rebinding_csrf_and_unauth(tmp_path: Pat
         assert "onchange=" not in content
 
     runtime.stop()
+
+
+@pytest.mark.asyncio
+async def test_setup_driver_endpoint_requires_token_and_passes_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = SmartTunRuntime(config_path=tmp_path / "config.json", auto_detect_v2rayn=False)
+    app = create_app(runtime)
+    token = app.state.session_token
+    captured: dict[str, object] = {}
+
+    def _fake_download(*, proxy_url: str | None = None) -> tuple[Path, str]:
+        captured["proxy_url"] = proxy_url
+        fake_dll = tmp_path / "WinDivert.dll"
+        fake_dll.write_bytes(b"ok")
+        return fake_dll, "0" * 64
+
+    monkeypatch.setattr("smarttun.web.server.download_and_install_windivert", _fake_download)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:17890") as client:
+        # 未携带会话令牌必须被 403 拒绝
+        assert (await client.post("/api/control/setup-driver")).status_code == 403
+
+        # 携带令牌应调用驱动下载并透传本地代理地址作为回退通道
+        resp = await client.post("/api/control/setup-driver", headers={"X-SmartTun-Token": token})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["dll_path"].endswith("WinDivert.dll")
+        assert captured["proxy_url"] == f"http://{runtime.config_manager.config.upstream_host}:{runtime.config_manager.config.upstream_port}"
+
+    runtime.stop()

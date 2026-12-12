@@ -1,6 +1,7 @@
 # v2rayn-smart-tun (SmartTun)
 
 [![CI](https://github.com/FF-06B5/v2rayn-smart-tun/actions/workflows/ci.yml/badge.svg)](https://github.com/FF-06B5/v2rayn-smart-tun/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/FF-06B5/v2rayn-smart-tun?label=Download%20EXE&color=2563EB)](https://github.com/FF-06B5/v2rayn-smart-tun/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB.svg)](pyproject.toml)
 
@@ -55,43 +56,45 @@ flowchart LR
 
 ## 快速上手（Windows 10 / 11 x64）
 
-### 1. 环境准备
-需要 **Python 3.11+**（推荐使用 [uv](https://docs.astral.sh/uv/)）。
+### 方式一：直接下载 EXE 双击运行（推荐普通用户，零环境配置）
+
+无需安装 Python、Git 或敲任何 PowerShell 命令：
+
+1. 前往 **[GitHub Releases 最新版本页面](https://github.com/FF-06B5/v2rayn-smart-tun/releases/latest)** 下载单文件 **`SmartTun.exe`**（附 `SmartTun.exe.sha256` 可校验完整性）。
+2. 在 **v2rayN** 中关闭内置 TUN 模式，保持 **「自动配置系统代理」** 开启。
+3. **直接双击 `SmartTun.exe`** 打开原生桌面软件（无黑框，自带中/英文切换）：
+   * 首次运行在顶部横幅点击 **「一键下载驱动」**（自动从官方源下载并强制校验 WinDivert 2.2.2 SHA-256，网络受限时自动回退经 v2rayN 本地代理拉取）；
+   * 点击 **「以管理员重启」** 通过 UAC 提权后，顶部横幅亮绿 **● 单进程接管已生效** 即可开始按软件接管！
+4. **（强烈推荐）开启无感伴生**：在软件内切到 **「伴生与设置」** 打开顶部伴生开关，以后只需像平时一样直接打开原版 `v2rayN.exe`，1~2 秒内 SmartTun 自动唤醒，关闭 `v2rayN.exe` 后自动休眠。
+
+> **为什么没有把 WinDivert 驱动打包进仓库？**
+> 出于开源安全与透明原则，本仓库不提交二进制 `.sys`/`.dll`，首次点击界面按钮即从 WinDivert 官方源下载并强校验 SHA-256 后自动缓存到 `%APPDATA%\v2rayn-smart-tun\runtime\windivert\`，之后无需重复下载。
+
+---
+
+### 方式二：从源码运行（开发者 / CLI 高级用户）
+
+需要 **Python 3.11+**（推荐使用 [uv](https://docs.astral.sh/uv/)）：
 
 ```powershell
 git clone https://github.com/FF-06B5/v2rayn-smart-tun.git
 cd v2rayn-smart-tun
 uv sync
-```
 
-### 2. 检查 v2rayN 环境联动（无需管理员权限）
-```powershell
+# 1. 检测本机 v2rayN 端口、TUN 开关与离线 Country.mmdb（普通权限即可）
 uv run smarttun detect-v2rayn
-```
-它会自动找到你本机的 v2rayN 目录、读取 `guiConfigs/guiNConfig.json` 获取本地混合代理端口（默认 `10808`）以及离线 `bin/Country.mmdb`。
 
-### 3. 下载官方签名 WinDivert 2.2.2 驱动
-```powershell
+# 2. 下载并校验官方签名 WinDivert 2.2.2 驱动
 uv run smarttun setup-driver
-```
-> 出于开源透明原则，本仓库不直接内置二进制 `.sys`/`.dll`，该命令会从官方发布包自动拉取并校验 SHA-256 释放到 `.runtime/windivert/`。
 
-### 4. 启动 SmartTun（原生无边框桌面客户端）
-先在 **v2rayN 中关闭 TUN 模式，保持“自动配置系统代理”开启**，然后在**管理员 PowerShell** 中运行：
-
-```powershell
+# 3. 管理员 PowerShell 中启动（会自动脱离黑框独立运行，关掉终端软件继续工作）
 uv run smarttun start
 ```
-启动后会**自动脱离 PowerShell 黑框独立运行**（你可以直接关闭 PowerShell 窗口）：
-* **原生 Win11 Fluent 浅色毛玻璃桌面窗**（基于 Edge WebView2，自带专属蓝绿渐变任务栏图标，点 `×` 自动收进系统托盘，绝不双开）；
+
+### 核心交互体验亮点
+* **原生 Win11 Fluent 浅色毛玻璃桌面窗**（基于 Edge WebView2，自带专属蓝绿渐变任务栏图标，支持四边/四角自由拉伸尺寸，右上角支持 **中 / EN** 实时切换，点 `×` 自动收进系统托盘，绝不双开）；
 * **真实软件图标选择器**：自动过滤系统杂项进程，展示运行中软件的真实 `.exe` 图标，也支持 `📂` 浏览选择未启动的程序；
 * **明确成功接管标识**：后台每 2 秒零流量探活 `127.0.0.1:10808` SOCKS5 握手——先开 SmartTun 后开 v2rayN 也能自动放行防断网，v2rayN 一上线 2 秒内顶部横幅切绿 **● 单进程接管已生效**，每个被接管软件左侧同步亮起柔和呼吸绿点。
-
-### 5. 开启“随原版 v2rayN 无感伴生启动”（强烈推荐）
-在 SmartTun 的 **「伴生与设置」** 页打开顶部开关（或在管理员 PowerShell 运行 `uv run smarttun enable-companion`）：
-* 立即在当前会话生效，并注册免 UAC 弹窗的 Windows 高权限后台伴生任务；
-* 以后你**只需要像平时一样直接打开原版 `v2rayN.exe`**——1~2 秒内 SmartTun 自动唤醒接管（并可按配置自动弹出主界面）；关闭 `v2rayN.exe` 后自动收进托盘并释放 WinDivert 驱动休眠；
-* 随时可在面板一键关闭，或执行 `uv run smarttun disable-companion` 卸载。
 
 ---
 
@@ -134,9 +137,11 @@ uv run smarttun start --no-tray
 uv sync --extra dev
 uv run pytest -v
 
-# 打包为独立 Windows 可执行目录（dist/SmartTun/SmartTun.exe）
-uv pip install pyinstaller
+# 打包为单文件 Windows 可执行程序（dist/SmartTun.exe + .sha256）
 .\scripts\build_exe.ps1
+
+# 或打包为便携目录版（dist/SmartTun/SmartTun.exe）
+.\scripts\build_exe.ps1 -Mode onedir
 ```
 
 ---

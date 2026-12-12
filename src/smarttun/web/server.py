@@ -16,6 +16,7 @@ import hmac
 import ipaddress
 import re
 import secrets
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -30,7 +31,10 @@ from pydantic import BaseModel, Field, field_validator
 from smarttun import __version__
 from smarttun.config import default_runtime_dir
 from smarttun.icons import ensure_app_ico, get_exe_icon_png, render_favicon_png_bytes
-from smarttun.interceptor.driver_setup import relaunch_as_admin
+from smarttun.interceptor.driver_setup import (
+    download_and_install_windivert,
+    relaunch_as_admin,
+)
 from smarttun.launcher import (
     install_companion_task,
     is_companion_task_installed,
@@ -39,7 +43,17 @@ from smarttun.launcher import (
 from smarttun.models import AppPolicy, AppRule
 from smarttun.runtime import SmartTunRuntime
 
-STATIC_DIR = Path(__file__).parent / "static"
+
+def _resolve_static_dir() -> Path:
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "smarttun" / "web" / "static"
+        if bundled.exists():
+            return bundled
+    return Path(__file__).parent / "static"
+
+
+STATIC_DIR = _resolve_static_dir()
 _ALLOWED_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
 _SAFE_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
 _CSP_HEADER = (
@@ -408,9 +422,33 @@ def create_app(
         ready, latency = await asyncio.to_thread(runtime.engine.probe_upstream_now)
         return {"upstream_ready": ready, "latency_ms": latency}
 
+    @app.post("/api/control/setup-driver")
+    async def setup_driver() -> dict[str, Any]:
+        """界面一键下载并 SHA-256 校验官方 WinDivert 2.2.2 驱动，成功后若为管理员自动热启动接管引擎。"""
+        cfg = runtime.config_manager.config
+        proxy_url = f"http://{cfg.upstream_host}:{cfg.upstream_port}"
+        try:
+            dll_path, _sha = await asyncio.to_thread(
+                download_and_install_windivert,
+                proxy_url=proxy_url,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        # 若当前已是管理员且引擎处于只读降级态，自动重启升级为完整 WinDivert 单进程接管
+        stats = await asyncio.to_thread(runtime.engine.get_stats)
+        if stats.is_admin and stats.mode != "intercept":
+            await asyncio.to_thread(runtime.engine.stop, keep_probe=True)
+            await asyncio.to_thread(runtime.engine.start)
+        return {"ok": True, "dll_path": str(dll_path)}
+
     @app.post("/api/control/companion-task")
     async def toggle_companion_task(req: CompanionTaskRequest) -> dict[str, Any]:
-        project_root = Path(__file__).resolve().parents[3]
+        project_root = (
+            Path(sys.executable).parent
+            if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parents[3]
+        )
         if req.enabled:
             ok, msg = await asyncio.to_thread(install_companion_task, project_root)
             if ok:
@@ -438,10 +476,11 @@ def create_app(
 
     @app.post("/api/control/elevate")
     async def elevate_admin() -> dict[str, Any]:
-        ok = relaunch_as_admin(["start"])
+        relaunch_args = ["start", "--foreground", "--replace"] if getattr(sys, "frozen", False) else ["start", "--replace"]
+        ok = relaunch_as_admin(relaunch_args)
         if ok and on_shutdown is not None:
             loop = asyncio.get_running_loop()
-            loop.call_later(0.3, on_shutdown)
+            loop.call_later(0.15, on_shutdown)
         return {"launched": ok}
 
     @app.websocket("/ws/events")

@@ -47,14 +47,18 @@ def relaunch_as_admin(args: list[str] | None = None) -> bool:
     if sys.platform != "win32":
         return False
     cli_args = args if args is not None else sys.argv[1:]
-    # 使用当前 Python 解释器 -m smarttun 重新拉起，兼容 uv venv 和 PyInstaller
+    # 兼容开发态 uv venv（优先 pythonw.exe 避免弹黑框）和 PyInstaller 独立 EXE
     if getattr(sys, "frozen", False):
         executable = sys.executable
         params = subprocess.list2cmdline(cli_args)
+        cwd = str(Path(sys.executable).parent)
     else:
-        executable = sys.executable
+        exe = Path(sys.executable)
+        pyw = exe.with_name("pythonw.exe") if exe.name.lower() == "python.exe" else exe
+        executable = str(pyw if pyw.exists() else exe)
         params = subprocess.list2cmdline(["-m", "smarttun", *cli_args])
-    ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", executable, params, os.getcwd(), 1)
+        cwd = os.getcwd()
+    ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", executable, params, cwd, 1)
     return int(ret) > 32
 
 
@@ -80,15 +84,16 @@ def verify_windivert_integrity(dll_path: Path) -> None:
 
 def find_windivert_dll(runtime_dir: Path | None = None) -> Path | None:
     """查找已就绪的 `WinDivert.dll`（并确认同目录下存在 `WinDivert64.sys`）。"""
-    repo_root = Path(__file__).resolve().parents[3]
     candidates = [
         windivert_dir(runtime_dir),
         Path.cwd() / ".runtime" / "windivert",
-        repo_root / ".runtime" / "windivert",
     ]
     if getattr(sys, "frozen", False):
         candidates.insert(0, Path(sys.executable).parent / "windivert")
         candidates.insert(0, Path(sys.executable).parent)
+    else:
+        repo_root = Path(__file__).resolve().parents[3]
+        candidates.append(repo_root / ".runtime" / "windivert")
 
     for folder in candidates:
         dll = folder / "WinDivert.dll"
@@ -103,9 +108,12 @@ def download_and_install_windivert(
     *,
     force: bool = False,
     timeout: float = 45.0,
+    proxy_url: str | None = None,
 ) -> tuple[Path, str]:
     """从官方发布源下载 WinDivert 2.2.2 x64 驱动并释放到运行目录。
 
+    支持优先直连/系统代理下载；若网络受限且提供了本地代理（如 v2rayN `http://127.0.0.1:10808`），
+    会自动回退经本地代理拉取，并在写入磁盘前强制执行官方 SHA-256 校验。
     返回 `(WinDivert.dll 路径, 压缩包 SHA-256 摘要)`。
     """
     target_dir = windivert_dir(runtime_dir)
@@ -118,15 +126,29 @@ def download_and_install_windivert(
 
     last_err: Exception | None = None
     content: bytes | None = None
-    with httpx.Client(follow_redirects=True, timeout=timeout) as client:
-        for url in WINDIVERT_URLS:
-            try:
-                resp = client.get(url)
-                resp.raise_for_status()
-                content = resp.content
-                break
-            except Exception as exc:
-                last_err = exc
+    proxy_attempts: list[str | None] = [None]
+    if proxy_url:
+        proxy_attempts.append(proxy_url)
+
+    for chosen_proxy in proxy_attempts:
+        client_kwargs: dict[str, object] = {"follow_redirects": True, "timeout": timeout}
+        if chosen_proxy is not None:
+            client_kwargs["proxy"] = chosen_proxy
+            client_kwargs["trust_env"] = False
+        try:
+            with httpx.Client(**client_kwargs) as client:  # type: ignore[arg-type]
+                for url in WINDIVERT_URLS:
+                    try:
+                        resp = client.get(url)
+                        resp.raise_for_status()
+                        content = resp.content
+                        break
+                    except Exception as exc:
+                        last_err = exc
+        except Exception as exc:
+            last_err = exc
+        if content is not None:
+            break
 
     if content is None:
         raise RuntimeError(
