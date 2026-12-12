@@ -18,7 +18,7 @@ import pystray
 
 from smarttun.icons import render_app_icon_rgba
 from smarttun.interceptor.driver_setup import is_admin, relaunch_as_admin
-from smarttun.launcher import open_dashboard_window, relaunch_current_app
+from smarttun.launcher import is_fullscreen_app_active, open_dashboard_window, relaunch_current_app
 from smarttun.runtime import SmartTunRuntime
 
 
@@ -43,10 +43,14 @@ class SmartTunTray:
         self.on_quit = on_quit
         self._on_open_window = on_open_window
         self._icon: pystray.Icon | None = None
+        self._last_icon_state: str | None = None
         self._listener = self._handle_runtime_event
 
     def _notify_async(self, message: str, title: str) -> None:
         if self._icon is None:
+            return
+        # 游戏全屏免打扰：处于全屏游戏或演示模式时绝不弹通知抢焦点
+        if is_fullscreen_app_active():
             return
         icon = self._icon
 
@@ -79,19 +83,26 @@ class SmartTunTray:
             threading.Thread(target=self._refresh_icon, daemon=True).start()
 
     def _refresh_icon(self) -> None:
-        if self._icon is None:
+        icon = self._icon
+        if icon is None:
             return
-        stats = self.runtime.engine.get_stats()
-        self._icon.icon = _make_tray_icon_image(stats.effective_state)
-        state_text = {
-            "active": "接管已生效",
-            "waiting_upstream": "等待 v2rayN 启动",
-            "companion_standby": "伴生待机（等待 v2rayN）",
-            "readonly": "只读诊断模式",
-            "paused": "已暂停接管",
-            "stopped": "已停止",
-        }.get(stats.effective_state, stats.effective_state)
-        self._icon.title = f"SmartTun · {state_text}"
+        try:
+            stats = self.runtime.engine.get_stats()
+            if stats.effective_state == self._last_icon_state:
+                return
+            self._last_icon_state = stats.effective_state
+            icon.icon = _make_tray_icon_image(stats.effective_state)
+            state_text = {
+                "active": "接管已生效",
+                "waiting_upstream": "等待 v2rayN 启动",
+                "companion_standby": "伴生待机（等待 v2rayN）",
+                "readonly": "只读诊断模式",
+                "paused": "已暂停接管",
+                "stopped": "已停止",
+            }.get(stats.effective_state, stats.effective_state)
+            icon.title = f"SmartTun · {state_text}"
+        except Exception:
+            pass
 
     def _open_dashboard(self, _icon: pystray.Icon, _item: pystray.MenuItem) -> None:
         if self._on_open_window is not None:
@@ -111,10 +122,7 @@ class SmartTunTray:
                 if status.found
                 else "未找到 v2rayN，保持通用本地 SOCKS5 配置"
             )
-            try:
-                self._icon.notify(msg, title="SmartTun 环境同步")
-            except Exception:
-                pass
+            self._notify_async(msg, title="SmartTun 环境同步")
 
     def _elevate(self, _icon: pystray.Icon, _item: pystray.MenuItem) -> None:
         relaunch_args = ["start", "--foreground", "--replace"] if getattr(sys, "frozen", False) else ["start", "--replace"]

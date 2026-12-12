@@ -154,6 +154,7 @@ async def test_security_guards_block_dns_rebinding_csrf_and_unauth(tmp_path: Pat
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:17890") as client:
         # 1. 未携带会话令牌调用 /api/* 必须被拒 (403)
         assert (await client.get("/api/status")).status_code == 403
+        assert (await client.get("/api/v2rayn-node")).status_code == 403
         assert (await client.post("/api/control/test-node-latency")).status_code == 403
         assert (
             await client.post("/api/rules", json={"exe_name": "a.exe", "policy": "force_proxy"})
@@ -278,3 +279,59 @@ async def test_restart_endpoint_requires_token_and_triggers_relaunch(
         assert launched[0][1] is False
 
     runtime.stop()
+
+
+@pytest.mark.asyncio
+async def test_v2rayn_node_endpoint_and_silent_task_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """验证 /api/v2rayn-node 轻量轮询不会触发 schtasks 子进程，且注册表查询与隐藏子进程标志生效。"""
+    from smarttun import launcher
+
+    # 1. /api/v2rayn-node 绝不调用 is_companion_task_installed / subprocess.run
+    def _forbid_subprocess(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("定时轮询或注册表命中时绝不应创建子进程弹窗！")
+
+    monkeypatch.setattr("smarttun.launcher.subprocess.run", _forbid_subprocess)
+    monkeypatch.setattr("smarttun.launcher._check_companion_task_via_registry", lambda: False)
+    launcher._invalidate_companion_task_cache()
+
+    assert launcher.is_companion_task_installed(use_cache=False) is False
+    # 缓存命中同样零子进程
+    assert launcher.is_companion_task_installed(use_cache=True) is False
+
+    runtime = SmartTunRuntime(config_path=tmp_path / "config.json", auto_detect_v2rayn=False)
+    app = create_app(runtime)
+    token = app.state.session_token
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:17890") as client:
+        resp = await client.get("/api/v2rayn-node", headers={"X-SmartTun-Token": token})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert "found" in body
+        assert "active_node" in body
+
+    runtime.stop()
+
+    # 2. _hidden_subprocess_run 在 Windows 上必须同时设置 CREATE_NO_WINDOW 与 SW_HIDE
+    captured_kwargs: dict[str, object] = {}
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> object:
+        captured_kwargs.update(kwargs)
+
+        class _Dummy:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return _Dummy()
+
+    monkeypatch.setattr("smarttun.launcher.subprocess.run", _fake_run)
+    launcher._hidden_subprocess_run(["schtasks", "/Query", "/TN", launcher.COMPANION_TASK_NAME])
+    import sys
+
+    if sys.platform == "win32":
+        assert captured_kwargs.get("creationflags") == 0x08000000
+        si = captured_kwargs.get("startupinfo")
+        assert si is not None
+        assert getattr(si, "wShowWindow", None) == 0

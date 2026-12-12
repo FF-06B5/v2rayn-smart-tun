@@ -37,6 +37,7 @@ from smarttun.launcher import (
     install_companion_task,
     install_v2rayn_launcher,
     is_companion_task_installed,
+    is_fullscreen_app_active,
     launch_detached_desktop,
     open_dashboard_window,
     run_companion_task_now,
@@ -424,10 +425,11 @@ def cmd_start(
     shutdown_holder["fn"] = _shutdown_native
     show_window_holder["fn"] = desktop_win.show_and_focus
 
-    # 伴生联动：当检测到 v2rayN 打开时按配置自动弹出主窗口，关闭 v2rayN 时自动收进托盘
+    # 伴生联动：当检测到 v2rayN 打开时按配置自动弹出主窗口（全屏游戏时绝不抢焦点），关闭 v2rayN 时自动收进托盘
     def _companion_window_listener(event_type: str, _payload: dict) -> None:
         if event_type == "companion_wake" and runtime.config_manager.config.companion_popup_on_v2rayn:
-            desktop_win.show_and_focus()
+            if not is_fullscreen_app_active():
+                desktop_win.show_and_focus()
         elif event_type == "companion_sleep":
             desktop_win.hide_or_quit()
 

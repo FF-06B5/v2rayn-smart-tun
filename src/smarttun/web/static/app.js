@@ -1306,13 +1306,19 @@ applyStaticI18n();
 refreshAll();
 loadRunningProcesses();
 connectWebSocket();
-setInterval(loadRunningProcesses, 20000);
 setInterval(() => {
   if (!document.hidden) {
-    api("/api/status")
-      .then((statusData) => {
-        state.lastStatusData = statusData;
-        renderV2RayNNodeBar(statusData.v2rayn);
+    loadRunningProcesses();
+  }
+}, 20000);
+setInterval(() => {
+  if (!document.hidden) {
+    api("/api/v2rayn-node")
+      .then((v2raynData) => {
+        if (state.lastStatusData) {
+          state.lastStatusData.v2rayn = v2raynData;
+        }
+        renderV2RayNNodeBar(v2raynData);
       })
       .catch(() => {});
   }

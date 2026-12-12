@@ -69,8 +69,9 @@ class SmartTunRuntime:
         self._companion_stop = threading.Event()
         self._companion_thread: threading.Thread | None = None
         self.companion_mode: bool = False
+        self._v2rayn_sync_lock = threading.Lock()
         self._v2rayn_node_check_ts: float = 0.0
-        self._v2rayn_files_sig: tuple[float, float] = (0.0, 0.0)
+        self._v2rayn_files_sig: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self._live_node_delay_ms: int | None = None
 
     def add_listener(self, fn: EventListener) -> None:
@@ -140,48 +141,52 @@ class SmartTunRuntime:
 
     def sync_v2rayn_node_if_changed(self) -> None:
         """轻量检查 v2rayN 配置/数据库修改时间，在用户切换节点或测速后自动同步展示信息。"""
-        now = time.monotonic()
-        if (now - self._v2rayn_node_check_ts) < 3.0:
-            return
-        self._v2rayn_node_check_ts = now
+        with self._v2rayn_sync_lock:
+            now = time.monotonic()
+            if (now - self._v2rayn_node_check_ts) < 3.0:
+                return
+            self._v2rayn_node_check_ts = now
 
-        install_dir_str = self.v2rayn_status.install_dir or self.config_manager.config.v2rayn_dir
-        if not install_dir_str:
-            return
-        install_dir = Path(install_dir_str)
-        cfg_file = install_dir / "guiConfigs" / "guiNConfig.json"
-        db_file = install_dir / "guiConfigs" / "guiNDB.db"
-        try:
-            sig = (
-                cfg_file.stat().st_mtime if cfg_file.exists() else 0.0,
-                db_file.stat().st_mtime if db_file.exists() else 0.0,
-            )
-        except OSError:
-            return
+            install_dir_str = self.v2rayn_status.install_dir or self.config_manager.config.v2rayn_dir
+            if not install_dir_str:
+                return
+            install_dir = Path(install_dir_str)
+            cfg_file = install_dir / "guiConfigs" / "guiNConfig.json"
+            db_file = install_dir / "guiConfigs" / "guiNDB.db"
+            wal_file = install_dir / "guiConfigs" / "guiNDB.db-wal"
+            try:
+                sig = (
+                    cfg_file.stat().st_mtime if cfg_file.exists() else 0.0,
+                    db_file.stat().st_mtime if db_file.exists() else 0.0,
+                    wal_file.stat().st_mtime if wal_file.exists() else 0.0,
+                )
+            except OSError:
+                return
 
-        if sig != self._v2rayn_files_sig or self.v2rayn_status.active_node is None:
-            old_remarks = (
-                self.v2rayn_status.active_node.remarks
-                if self.v2rayn_status.active_node
-                else ""
-            )
-            node = read_v2rayn_node_info(install_dir)
-            self._v2rayn_files_sig = sig
-            if node is not None:
-                # 若切换了新节点，清空旧的实测延迟，避免把旧节点延迟错显示在新节点上
-                if node.remarks != old_remarks:
-                    self._live_node_delay_ms = None
-                elif self._live_node_delay_ms is not None:
-                    node.live_delay_ms = self._live_node_delay_ms
-                self.v2rayn_status.active_node = node
+            if sig != self._v2rayn_files_sig or self.v2rayn_status.active_node is None:
+                old_remarks = (
+                    self.v2rayn_status.active_node.remarks
+                    if self.v2rayn_status.active_node
+                    else ""
+                )
+                node = read_v2rayn_node_info(install_dir)
+                self._v2rayn_files_sig = sig
+                if node is not None:
+                    # 若切换了新节点，清空旧的实测延迟，避免把旧节点延迟错显示在新节点上
+                    if node.remarks != old_remarks:
+                        self._live_node_delay_ms = None
+                    elif self._live_node_delay_ms is not None:
+                        node.live_delay_ms = self._live_node_delay_ms
+                    self.v2rayn_status.active_node = node
 
     def test_active_node_latency(self) -> int | None:
         """经由本地 v2rayN 代理发起 204 真实端到端节点测速，并更新当前节点延迟。"""
         cfg = self.config_manager.config
         delay = test_proxy_node_latency(cfg.upstream_host, cfg.upstream_port)
-        self._live_node_delay_ms = delay
-        if self.v2rayn_status.active_node is not None:
-            self.v2rayn_status.active_node.live_delay_ms = delay
+        with self._v2rayn_sync_lock:
+            self._live_node_delay_ms = delay
+            if self.v2rayn_status.active_node is not None:
+                self.v2rayn_status.active_node.live_delay_ms = delay
         return delay
 
     def start(self, *, readonly_only: bool = False) -> InterceptStats:

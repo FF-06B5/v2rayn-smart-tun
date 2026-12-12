@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import shutil
 import subprocess
 import sys
@@ -37,6 +38,43 @@ _CHROMIUM_CANDIDATES: tuple[str, ...] = (
 
 _WINDOW_LOCK = threading.Lock()
 _LAST_OPEN_TS: float = 0.0
+_TASK_CACHE_LOCK = threading.Lock()
+_TASK_INSTALLED_CACHE: tuple[bool, float] | None = None
+_CREATE_NO_WINDOW = 0x08000000
+
+
+def _hidden_subprocess_run(cmd: list[str], *, timeout: float = 8.0) -> subprocess.CompletedProcess[str]:
+    """在无控制台 GUI 进程（SmartTun.exe / pythonw.exe）中完全静默执行子命令，绝不闪烁黑框抢焦点。"""
+    kwargs: dict[str, object] = {
+        "capture_output": True,
+        "text": True,
+        "errors": "replace",
+        "timeout": timeout,
+        "check": False,
+    }
+    if sys.platform == "win32":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
+        kwargs["encoding"] = "mbcs"
+        kwargs["startupinfo"] = si
+        kwargs["creationflags"] = _CREATE_NO_WINDOW
+    return subprocess.run(cmd, **kwargs)  # type: ignore[arg-type, return-value]
+
+
+def is_fullscreen_app_active() -> bool:
+    """通过 Win32 `SHQueryUserNotificationState` 检测当前是否处于全屏游戏 / 独占全屏应用 / 演示模式。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        state = ctypes.c_int(0)
+        hr = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        if hr != 0:
+            return False
+        # QUNS_BUSY(2) | QUNS_RUNNING_D3D_FULL_SCREEN(3) | QUNS_PRESENTATION_MODE(4)
+        return state.value in (2, 3, 4)
+    except Exception:
+        return False
 
 
 def _find_chromium_browser() -> str | None:
@@ -170,33 +208,69 @@ def run_companion_task_now() -> bool:
     if sys.platform != "win32":
         return False
     try:
-        res = subprocess.run(
-            ["schtasks", "/Run", "/TN", COMPANION_TASK_NAME],
-            capture_output=True,
-            text=True,
-            timeout=8,
-            check=False,
-        )
+        res = _hidden_subprocess_run(["schtasks", "/Run", "/TN", COMPANION_TASK_NAME], timeout=8)
         return res.returncode == 0
     except Exception:
         return False
 
 
-def is_companion_task_installed() -> bool:
-    """检测 Windows 计划任务 `SmartTunCompanion` 是否已安装。"""
+def _invalidate_companion_task_cache() -> None:
+    global _TASK_INSTALLED_CACHE
+    with _TASK_CACHE_LOCK:
+        _TASK_INSTALLED_CACHE = None
+
+
+def _check_companion_task_via_registry() -> bool | None:
+    """零子进程快速检测计划任务（优先 System32\\Tasks XML，再查注册表），绝不创建任何命令行进程。"""
     if sys.platform != "win32":
         return False
+    # 1. Windows 计划任务 XML 位于 %SystemRoot%\System32\Tasks\<TaskName>，普通用户与管理员均可直接判存
     try:
-        res = subprocess.run(
-            ["schtasks", "/Query", "/TN", COMPANION_TASK_NAME],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        return res.returncode == 0
-    except Exception:
+        sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+        tasks_dir = Path(sys_root) / "System32" / "Tasks"
+        if tasks_dir.is_dir():
+            return (tasks_dir / COMPANION_TASK_NAME).exists()
+    except OSError:
+        pass
+    # 2. 备选：管理员权限下可直接查注册表 TaskCache\Tree
+    try:
+        import winreg
+
+        tree_path = rf"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\{COMPANION_TASK_NAME}"
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, tree_path):
+                return True
+        except FileNotFoundError:
+            return False
+    except OSError:
+        return None
+
+
+def is_companion_task_installed(*, use_cache: bool = True) -> bool:
+    """检测 Windows 计划任务 `SmartTunCompanion` 是否已安装（纯注册表零子进程 + 静默回退 + 缓存）。"""
+    global _TASK_INSTALLED_CACHE
+    if sys.platform != "win32":
         return False
+
+    now = time.monotonic()
+    if use_cache:
+        with _TASK_CACHE_LOCK:
+            if _TASK_INSTALLED_CACHE is not None and (now - _TASK_INSTALLED_CACHE[1]) < 60.0:
+                return _TASK_INSTALLED_CACHE[0]
+
+    reg_hit = _check_companion_task_via_registry()
+    if reg_hit is not None:
+        result = reg_hit
+    else:
+        try:
+            res = _hidden_subprocess_run(["schtasks", "/Query", "/TN", COMPANION_TASK_NAME], timeout=5)
+            result = res.returncode == 0
+        except Exception:
+            result = False
+
+    with _TASK_CACHE_LOCK:
+        _TASK_INSTALLED_CACHE = (result, now)
+    return result
 
 
 def _safe_path_str(p: Path) -> str:
@@ -243,7 +317,7 @@ def install_companion_task(project_root: Path) -> tuple[bool, str]:
     vbs_path.write_text(vbs_content, encoding="utf-8")
 
     tr_cmd = f'wscript.exe "{vbs_path}"'
-    res = subprocess.run(
+    res = _hidden_subprocess_run(
         [
             "schtasks",
             "/Create",
@@ -257,11 +331,9 @@ def install_companion_task(project_root: Path) -> tuple[bool, str]:
             "/TR",
             tr_cmd,
         ],
-        capture_output=True,
-        text=True,
         timeout=10,
-        check=False,
     )
+    _invalidate_companion_task_cache()
     if res.returncode != 0:
         detail = (res.stderr or res.stdout or "").strip()
         return False, f"注册计划任务失败（请以管理员权限操作）：{detail}"
@@ -272,13 +344,11 @@ def uninstall_companion_task() -> tuple[bool, str]:
     """卸载 Windows 计划任务 `SmartTunCompanion`。"""
     if sys.platform != "win32":
         return False, "仅支持 Windows 系统"
-    res = subprocess.run(
+    res = _hidden_subprocess_run(
         ["schtasks", "/Delete", "/F", "/TN", COMPANION_TASK_NAME],
-        capture_output=True,
-        text=True,
         timeout=10,
-        check=False,
     )
+    _invalidate_companion_task_cache()
     if res.returncode != 0:
         detail = (res.stderr or res.stdout or "").strip()
         return False, f"卸载计划任务失败：{detail}"
@@ -356,11 +426,9 @@ Start-Process -FilePath $SmartTunExe -ArgumentList $ArgsList -WorkingDirectory $
                 "$sc.Description = '同时启动 v2rayN 与 SmartTun 单进程智能接管伴侣'; "
                 "$sc.Save()"
             )
-            subprocess.run(
+            _hidden_subprocess_run(
                 ["powershell", "-NoProfile", "-Command", mk_lnk],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                timeout=12,
             )
             if not shortcut_path.exists():
                 shortcut_path = None

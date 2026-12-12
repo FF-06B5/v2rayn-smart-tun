@@ -343,6 +343,12 @@ def create_app(
             return {"shown": True}
         return {"shown": False}
 
+    @app.get("/api/v2rayn-node")
+    async def get_v2rayn_node() -> dict[str, Any]:
+        """轻量 v2rayN 节点状态增量刷新（仅做只读数据库 mtime 检查，绝不触发任务计划或外部进程）。"""
+        await asyncio.to_thread(runtime.sync_v2rayn_node_if_changed)
+        return runtime.v2rayn_status.model_dump()
+
     @app.get("/api/status")
     async def get_status() -> dict[str, Any]:
         cfg = runtime.config_manager.config
