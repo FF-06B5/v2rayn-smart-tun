@@ -1,0 +1,340 @@
+"""桌面单窗口置顶唤醒器 & v2rayN 无感伴生服务（Windows 计划任务）管理。
+
+能力：
+1. `open_dashboard_window(url)`：
+   - 先用 Win32 `EnumWindows` 查找已打开的 `SmartTun` 独立窗口；如果已存在，直接恢复并置顶激活，
+     **绝不再因为点两下托盘而弹出两个窗口**！
+   - 若尚未打开，再以 Edge/Chrome `--app=` 无地址栏独立窗模式启动，并带防抖保护。
+2. `install_companion_task` / `uninstall_companion_task`：
+   - 注册一个免 UAC 弹窗的 Windows 登录计划任务（`SmartTunCompanion`，`/RL HIGHEST`），
+     静默后台待机（0 拦截、不弹窗）；只要打开原版 `v2rayN.exe`，1~2 秒内自动唤醒单进程接管，
+     关闭 `v2rayN.exe` 后自动静默休眠。
+"""
+
+from __future__ import annotations
+
+import ctypes
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+from smarttun.config import default_runtime_dir
+from smarttun.v2rayn.detector import detect_v2rayn
+
+COMPANION_TASK_NAME = "SmartTunCompanion"
+DASHBOARD_TITLE_MARKER = "SmartTun"
+
+_CHROMIUM_CANDIDATES: tuple[str, ...] = (
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+)
+
+_WINDOW_LOCK = threading.Lock()
+_LAST_OPEN_TS: float = 0.0
+
+
+def _find_chromium_browser() -> str | None:
+    for candidate in _CHROMIUM_CANDIDATES:
+        if Path(candidate).exists():
+            return candidate
+    for exe in ("msedge.exe", "chrome.exe"):
+        found = shutil.which(exe)
+        if found:
+            return found
+    return None
+
+
+def focus_existing_dashboard_window(title_marker: str = DASHBOARD_TITLE_MARKER) -> bool:
+    """在 Windows 上查找已打开的 SmartTun 窗口并将其置顶还原；找到返回 True。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        matched_hwnd: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def _enum_cb(hwnd: int, _lparam: int) -> bool:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value
+            if title_marker in title and ("智能" in title or "v2rayn-smart-tun" in title.lower()):
+                matched_hwnd.append(hwnd)
+                return False
+            return True
+
+        user32.EnumWindows(_enum_cb, 0)
+        if not matched_hwnd:
+            return False
+
+        hwnd = matched_hwnd[0]
+        sw_restore = 9
+        user32.ShowWindow(hwnd, sw_restore)
+        try:
+            user32.AllowSetForegroundWindow(-1)
+        except Exception:
+            pass
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
+
+
+def open_dashboard_window(url: str) -> None:
+    """严格单窗口打开 SmartTun 独立面板：已打开则置顶唤醒，否则新建一个独立 App 窗。"""
+    global _LAST_OPEN_TS
+    with _WINDOW_LOCK:
+        # 1. 若已有窗口直接激活置顶，绝不多开第二个界面
+        if focus_existing_dashboard_window():
+            return
+
+        # 2. 防双击抖动：1.5 秒内刚拉起过新进程则不再重复 spawn
+        now = time.monotonic()
+        if (now - _LAST_OPEN_TS) < 1.5:
+            return
+        _LAST_OPEN_TS = now
+
+        browser = _find_chromium_browser()
+        if browser:
+            try:
+                subprocess.Popen(
+                    [browser, f"--app={url}", "--window-size=1080,740"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return
+            except OSError:
+                pass
+        webbrowser.open(url)
+
+
+def _find_pythonw_or_python() -> Path:
+    exe = Path(sys.executable)
+    if exe.name.lower() == "python.exe":
+        pyw = exe.with_name("pythonw.exe")
+        if pyw.exists():
+            return pyw
+    return exe
+
+
+def launch_detached_desktop(project_root: Path, cli_args: list[str]) -> bool:
+    """使用 pythonw.exe 完全脱离当前终端进程组启动 SmartTun（关掉 PowerShell 绝不会关掉软件）。"""
+    if sys.platform != "win32":
+        return False
+    py_exe = _find_pythonw_or_python()
+    detached_process = 0x00000008
+    create_new_process_group = 0x00000200
+    create_no_window = 0x08000000
+    try:
+        subprocess.Popen(
+            [str(py_exe), "-m", "smarttun", *cli_args],
+            cwd=str(project_root),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=detached_process | create_new_process_group | create_no_window,
+        )
+        return True
+    except OSError:
+        return False
+
+
+def run_companion_task_now() -> bool:
+    """立即触发一次已注册的 Windows 伴生计划任务，让伴生模式在当前会话无需重启即刻生效。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        res = subprocess.run(
+            ["schtasks", "/Run", "/TN", COMPANION_TASK_NAME],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def is_companion_task_installed() -> bool:
+    """检测 Windows 计划任务 `SmartTunCompanion` 是否已安装。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        res = subprocess.run(
+            ["schtasks", "/Query", "/TN", COMPANION_TASK_NAME],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _safe_path_str(p: Path) -> str:
+    s = str(p.resolve())
+    if any(ch in s for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"路径包含非法控制字符：{s!r}")
+    return s
+
+
+def _vbs_escape(value: str) -> str:
+    return value.replace('"', '""')
+
+
+def _ps_single_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def install_companion_task(project_root: Path) -> tuple[bool, str]:
+    """注册高权限 Windows 登录计划任务，实现“打开原版 v2rayN 自动无感唤醒 SmartTun”。"""
+    if sys.platform != "win32":
+        return False, "仅支持 Windows 系统"
+
+    launchers_dir = default_runtime_dir() / "launchers"
+    launchers_dir.mkdir(parents=True, exist_ok=True)
+    vbs_path = launchers_dir / "run_companion_hidden.vbs"
+    py_exe = _find_pythonw_or_python()
+
+    safe_root = _vbs_escape(_safe_path_str(project_root))
+    safe_py = _vbs_escape(_safe_path_str(py_exe))
+
+    # 使用无窗口 VBS 包装器，开机/登录静默后台待机，无黑框闪烁
+    vbs_content = (
+        'Set sh = CreateObject("WScript.Shell")\n'
+        f'sh.CurrentDirectory = "{safe_root}"\n'
+        f'sh.Run """{safe_py}"" -m smarttun start --companion --no-browser --foreground", 0, False\n'
+    )
+    vbs_path.write_text(vbs_content, encoding="utf-8")
+
+    tr_cmd = f'wscript.exe "{vbs_path}"'
+    res = subprocess.run(
+        [
+            "schtasks",
+            "/Create",
+            "/F",
+            "/TN",
+            COMPANION_TASK_NAME,
+            "/SC",
+            "ONLOGON",
+            "/RL",
+            "HIGHEST",
+            "/TR",
+            tr_cmd,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()
+        return False, f"注册计划任务失败（请以管理员权限操作）：{detail}"
+    return True, f"已开启无感伴生模式（计划任务 {COMPANION_TASK_NAME}），以后打开原版 v2rayN 即自动生效。"
+
+
+def uninstall_companion_task() -> tuple[bool, str]:
+    """卸载 Windows 计划任务 `SmartTunCompanion`。"""
+    if sys.platform != "win32":
+        return False, "仅支持 Windows 系统"
+    res = subprocess.run(
+        ["schtasks", "/Delete", "/F", "/TN", COMPANION_TASK_NAME],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()
+        return False, f"卸载计划任务失败：{detail}"
+    return True, "已关闭开机随 v2rayN 无感伴生模式。"
+
+
+def install_v2rayn_launcher(
+    project_root: Path,
+    *,
+    v2rayn_dir: str | None = None,
+    create_desktop_shortcut: bool = True,
+) -> tuple[Path, Path | None]:
+    """保留：生成桌面一键联动快捷方式（适合不想注册计划任务的便携用户）。"""
+    status = detect_v2rayn(preferred_dir=v2rayn_dir, scan_processes=False)
+    v2_dir = (
+        Path(status.install_dir)
+        if status.install_dir
+        else (Path(v2rayn_dir) if v2rayn_dir else None)
+    )
+    if v2_dir is None or not (v2_dir / "v2rayN.exe").exists():
+        raise FileNotFoundError(
+            "未找到 v2rayN.exe，请先通过 `--v2rayn-dir` 指定你的 v2rayN 安装目录。"
+        )
+
+    v2_exe = v2_dir / "v2rayN.exe"
+    python_exe = _find_pythonw_or_python()
+    launchers_dir = default_runtime_dir() / "launchers"
+    launchers_dir.mkdir(parents=True, exist_ok=True)
+    ps1_path = launchers_dir / "launch_v2rayn_smarttun.ps1"
+
+    ps_v2_exe = _ps_single_quote(_safe_path_str(v2_exe))
+    ps_v2_dir = _ps_single_quote(_safe_path_str(v2_dir))
+    ps_proj = _ps_single_quote(_safe_path_str(project_root))
+    ps_py = _ps_single_quote(_safe_path_str(python_exe))
+
+    ps1_content = f"""# 自动生成：同时启动 v2rayN 与管理员权限 SmartTun（智能 TUN 伴侣）
+$ErrorActionPreference = 'SilentlyContinue'
+
+$V2Exe = {ps_v2_exe}
+$V2Dir = {ps_v2_dir}
+$ProjectDir = {ps_proj}
+$PythonExe = {ps_py}
+
+if (-not (Get-Process -Name 'v2rayN' -ErrorAction SilentlyContinue)) {{
+    Start-Process -FilePath $V2Exe -WorkingDirectory $V2Dir
+    Start-Sleep -Milliseconds 1500
+}}
+
+$ArgsList = @('-m', 'smarttun', 'start', '--follow-v2rayn', '--foreground')
+Start-Process -FilePath $PythonExe -ArgumentList $ArgsList -WorkingDirectory $ProjectDir -Verb RunAs -WindowStyle Hidden
+"""
+    ps1_path.write_text(ps1_content, encoding="utf-8-sig")
+
+    shortcut_path: Path | None = None
+    if create_desktop_shortcut and sys.platform == "win32":
+        desktop = Path.home() / "Desktop"
+        if desktop.exists():
+            shortcut_path = desktop / "v2rayN (智能TUN版).lnk"
+            ps_lnk = _ps_single_quote(_safe_path_str(shortcut_path))
+            ps_script = _ps_single_quote(_safe_path_str(ps1_path))
+            mk_lnk = (
+                "$ws = New-Object -ComObject WScript.Shell; "
+                f"$sc = $ws.CreateShortcut({ps_lnk}); "
+                "$sc.TargetPath = 'powershell.exe'; "
+                f"$sc.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + '\"' + {ps_script} + '\"'; "
+                f"$sc.WorkingDirectory = {ps_proj}; "
+                f"$sc.IconLocation = {ps_v2_exe} + ',0'; "
+                "$sc.Description = '同时启动 v2rayN 与 SmartTun 单进程智能接管伴侣'; "
+                "$sc.Save()"
+            )
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", mk_lnk],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if not shortcut_path.exists():
+                shortcut_path = None
+
+    return ps1_path, shortcut_path

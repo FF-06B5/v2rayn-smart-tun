@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Runtime binaries & machine-specific generated launcher scripts
+.runtime/
+*.sys
+*.dll
+scripts/run_companion_hidden.vbs
+scripts/launch_v2rayn_smarttun.ps1
+
+# Local user state & logs
+*.log
+smarttun-config.json
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

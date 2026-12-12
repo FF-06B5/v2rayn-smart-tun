@@ -1,0 +1,947 @@
+const SESSION_TOKEN =
+  document.querySelector('meta[name="smarttun-token"]')?.getAttribute("content") || "";
+
+const I18N = window.SMARTTUN_I18N || { zh: {}, en: {} };
+
+const state = {
+  lang: localStorage.getItem("smarttun_lang") === "en" ? "en" : "zh",
+  activeTab: "apps",
+  addPolicy: "smart_proxy",
+  selectedExePath: null,
+  paused: false,
+  stats: {},
+  perAppStatus: {},
+  lastStatusData: null,
+  rules: [],
+  recommendations: [],
+  flows: [],
+  runningApps: [],
+  showSystemProcs: false,
+  pickerOpen: false,
+  wsConnected: false,
+  expandedRules: new Set(),
+  refreshTimer: null,
+  flowFrameScheduled: false,
+};
+
+let latestSettings = {};
+
+const SEARCH_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`;
+
+function t(key, vars = {}) {
+  const dict = I18N[state.lang] || I18N.zh;
+  let text = dict[key] ?? I18N.zh[key] ?? key;
+  for (const [k, v] of Object.entries(vars)) {
+    text = text.replaceAll(`{${k}}`, String(v ?? ""));
+  }
+  return text;
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = state.lang === "en" ? "en" : "zh-CN";
+  document.title = t("pageTitle");
+
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const key = el.dataset.i18n;
+    if (key) el.textContent = t(key);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    const key = el.dataset.i18nPlaceholder;
+    if (key) el.placeholder = t(key);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    const key = el.dataset.i18nTitle;
+    if (key) el.title = t(key);
+  });
+
+  document.querySelectorAll("#btnLangToggle .lang-opt").forEach((el) => {
+    el.classList.toggle("active", el.dataset.lang === state.lang);
+  });
+
+  const wsText = document.getElementById("wsMiniText");
+  if (wsText) {
+    wsText.textContent = state.wsConnected ? t("wsOnline") : t("wsConnecting");
+  }
+}
+
+function setLanguage(lang, { persist = true } = {}) {
+  const normalized = lang === "en" ? "en" : "zh";
+  state.lang = normalized;
+  try {
+    localStorage.setItem("smarttun_lang", normalized);
+  } catch (_) {}
+
+  applyStaticI18n();
+  updateHeroAndSidebar(state.stats, state.paused, latestSettings);
+  if (state.lastStatusData) renderAlerts(state.lastStatusData);
+  renderRules();
+  renderRecommendations();
+  renderFlows();
+  renderPickerList();
+
+  if (persist) {
+    api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({ ui_language: normalized }),
+    }).catch(() => {});
+  }
+}
+
+function esc(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function appIconUrl(exeName, exePath) {
+  const params = new URLSearchParams({ exe: exeName || "" });
+  if (exePath) params.set("path", exePath);
+  return `/api/app-icon?${params.toString()}`;
+}
+
+function formatBytes(bytes) {
+  const units = ["B", "KB", "MB", "GB"];
+  let val = Number(bytes || 0);
+  let i = 0;
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024;
+    i++;
+  }
+  return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+async function api(path, options = {}) {
+  const headers = {
+    "Content-Type": "application/json",
+    "X-SmartTun-Token": SESSION_TOKEN,
+    ...(options.headers || {}),
+  };
+  const resp = await fetch(path, { ...options, headers });
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error(text || `HTTP ${resp.status}`);
+  }
+  return resp.json();
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName;
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tabName);
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `tab-${tabName}`);
+  });
+}
+
+function showTransientAlert(msg) {
+  const stack = document.getElementById("alertStack");
+  if (!stack) return;
+  const bar = document.createElement("div");
+  bar.className = "alert-bar";
+  bar.textContent = msg;
+  stack.prepend(bar);
+  setTimeout(() => bar.remove(), 4500);
+}
+
+function updateHeroAndSidebar(stats, paused, settings) {
+  state.stats = stats || {};
+  state.paused = Boolean(paused);
+
+  const eff = state.stats.effective_state || (state.paused ? "paused" : "readonly");
+  const banner = document.getElementById("heroBanner");
+  const title = document.getElementById("heroTitle");
+  const sub = document.getElementById("heroSubtitle");
+  const chip = document.getElementById("heroMetricChip");
+  const btnPause = document.getElementById("btnTogglePause");
+  const btnElevate = document.getElementById("btnElevate");
+  const btnProbe = document.getElementById("btnProbeNow");
+
+  banner.className = `hero-banner state-${eff}`;
+
+  const host = settings?.upstream_host || "127.0.0.1";
+  const port = settings?.upstream_port || 10808;
+  const lat = stats.upstream_latency_ms != null ? ` · ${stats.upstream_latency_ms}ms` : "";
+  const totalBytes = formatBytes((stats.bytes_sent || 0) + (stats.bytes_received || 0));
+
+  chip.textContent = t("heroChip", { flows: stats.active_tcp_flows || 0, bytes: totalBytes });
+  chip.classList.toggle("hidden", eff === "companion_standby" || eff === "stopped");
+
+  if (eff === "active") {
+    title.textContent = t("heroActive");
+    sub.textContent = t("heroActiveSub", { host, port, lat });
+    btnPause.textContent = t("btnPause");
+    btnPause.classList.remove("hidden");
+    btnProbe.classList.add("hidden");
+  } else if (eff === "waiting_upstream") {
+    title.textContent = t("heroWaiting");
+    sub.textContent = t("heroWaitingSub", { host, port });
+    btnPause.classList.add("hidden");
+    btnProbe.classList.remove("hidden");
+  } else if (eff === "companion_standby") {
+    title.textContent = t("heroStandby");
+    sub.textContent = t("heroStandbySub");
+    btnPause.classList.add("hidden");
+    btnProbe.classList.remove("hidden");
+  } else if (eff === "paused") {
+    title.textContent = t("heroPaused");
+    sub.textContent = t("heroPausedSub");
+    btnPause.textContent = t("btnResume");
+    btnPause.classList.remove("hidden");
+    btnProbe.classList.add("hidden");
+  } else {
+    title.textContent = t("heroReadonly");
+    sub.textContent =
+      state.lang === "zh" && stats.last_error ? stats.last_error : t("heroReadonlySub");
+    btnPause.classList.add("hidden");
+    btnProbe.classList.add("hidden");
+  }
+
+  btnElevate.classList.toggle("hidden", Boolean(stats.is_admin));
+
+  const upDot = document.getElementById("upstreamMiniDot");
+  const upText = document.getElementById("upstreamMiniText");
+  if (stats.upstream_ready) {
+    upDot.className = "dot ok";
+    upText.textContent = t("upstreamReady", { port, lat });
+  } else {
+    upDot.className = "dot warn";
+    upText.textContent = t("upstreamWaiting", { port });
+  }
+
+  document.getElementById("statTcp").textContent = stats.total_tcp_redirected ?? 0;
+  document.getElementById("statDns").textContent = stats.total_dns_intercepted ?? 0;
+  document.getElementById("statQuic").textContent = stats.total_quic_dropped ?? 0;
+  document.getElementById("statUdp").textContent = stats.total_udp_relayed ?? 0;
+}
+
+function renderAlerts(statusData) {
+  const stack = document.getElementById("alertStack");
+  const bars = [];
+  const v2 = statusData.v2rayn || {};
+  const stats = statusData.stats || {};
+
+  if (v2.tun_enabled) {
+    bars.push(
+      `<div class="alert-bar">
+        <span>⚠ ${esc(t("alertTunOn"))}</span>
+        <button type="button" class="btn btn-sm btn-soft" data-action="rescan">${esc(t("alertTunSync"))}</button>
+      </div>`
+    );
+  }
+  if (stats.is_admin && !stats.driver_ready) {
+    bars.push(`<div class="alert-bar"><span>⚠ ${esc(t("alertNoDriver"))}</span></div>`);
+  }
+  stack.innerHTML = bars.join("");
+}
+
+function renderRules() {
+  const box = document.getElementById("rulesList");
+  document.getElementById("navRuleCount").textContent = state.rules.length;
+
+  if (!state.rules.length) {
+    box.innerHTML = `<div class="empty-card">${esc(t("rulesEmpty"))}</div>`;
+    return;
+  }
+
+  const effActive = state.stats.effective_state === "active";
+
+  box.innerHTML = state.rules
+    .map((r) => {
+      const live = state.perAppStatus[r.exe_name] || {};
+      const isInterceptPolicy = r.policy !== "direct_bypass";
+      const isLiveNow = effActive && isInterceptPolicy && Boolean(live.active);
+      const isExpanded = state.expandedRules.has(r.exe_name);
+
+      let dotClass = "app-dot";
+      let metaText = t("appMetaIdle");
+      let metaClass = "app-live-meta";
+
+      if (!isInterceptPolicy) {
+        dotClass = "app-dot bypass";
+        metaText = t("appMetaBypass");
+      } else if (isLiveNow) {
+        dotClass = "app-dot live";
+        metaClass = "app-live-meta live-text";
+        const parts = [t("appMetaLive")];
+        if (live.active_flows > 0) parts.push(t("appMetaActiveFlows", { n: live.active_flows }));
+        if (live.last_domain) parts.push(live.last_domain);
+        else if (live.last_target) parts.push(live.last_target);
+        if (live.bytes_transferred > 0) parts.push(formatBytes(live.bytes_transferred));
+        metaText = parts.join(" · ");
+      } else if (!effActive && isInterceptPolicy) {
+        metaText =
+          state.stats.effective_state === "waiting_upstream"
+            ? t("appMetaWaitingUpstream")
+            : t("appMetaInactive");
+      } else if (live.total_connections > 0) {
+        metaText = t("appMetaIdleCount", {
+          n: live.total_connections,
+          bytes: formatBytes(live.bytes_transferred),
+        });
+      }
+
+      const exeAttr = esc(r.exe_name);
+
+      return `
+        <div class="app-card">
+          <div class="app-row-main">
+            <div class="app-identity">
+              <div class="app-icon-wrap">
+                <img class="app-exe-icon" src="${esc(appIconUrl(r.exe_name, r.exe_path))}" alt="" loading="lazy" />
+                <span class="${dotClass}"></span>
+              </div>
+              <div>
+                <div class="app-title">${exeAttr}</div>
+                <div class="${metaClass}">${esc(metaText)}</div>
+              </div>
+            </div>
+
+            <div class="app-controls">
+              <div class="seg-control">
+                <button type="button" class="seg-btn ${r.policy === "smart_proxy" ? "active" : ""}" data-val="smart_proxy" data-action="rule-policy" data-exe="${exeAttr}">${esc(t("policySmart"))}</button>
+                <button type="button" class="seg-btn ${r.policy === "force_proxy" ? "active" : ""}" data-val="force_proxy" data-action="rule-policy" data-exe="${exeAttr}">${esc(t("policyForce"))}</button>
+                <button type="button" class="seg-btn ${r.policy === "direct_bypass" ? "active" : ""}" data-val="direct_bypass" data-action="rule-policy" data-exe="${exeAttr}">${esc(t("policyDirect"))}</button>
+              </div>
+              <button type="button" class="btn-icon" title="${esc(t("btnAdvanced"))}" data-action="toggle-adv" data-exe="${exeAttr}">···</button>
+              <button type="button" class="btn-icon danger" title="${esc(t("btnRemove"))}" data-action="remove-rule" data-exe="${exeAttr}">✕</button>
+            </div>
+          </div>
+
+          <div class="app-advanced ${isExpanded ? "" : "hidden"}">
+            <div class="adv-item">
+              <span>${esc(t("flagOnlyOverseas"))}</span>
+              <label class="switch sm">
+                <input type="checkbox" ${r.only_overseas_ip ? "checked" : ""} data-rule-flag="only_overseas_ip" data-exe="${exeAttr}" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="adv-item">
+              <span>${esc(t("flagDropQuic"))}</span>
+              <label class="switch sm">
+                <input type="checkbox" ${r.drop_quic_udp443 ? "checked" : ""} data-rule-flag="drop_quic_udp443" data-exe="${exeAttr}" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="adv-item">
+              <span>${esc(t("flagUdpProxy"))}</span>
+              <label class="switch sm">
+                <input type="checkbox" ${r.enable_udp_proxy ? "checked" : ""} data-rule-flag="enable_udp_proxy" data-exe="${exeAttr}" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="adv-item">
+              <span>${esc(t("flagChildren"))}</span>
+              <label class="switch sm">
+                <input type="checkbox" ${r.include_children ? "checked" : ""} data-rule-flag="include_children" data-exe="${exeAttr}" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderRecommendations() {
+  const box = document.getElementById("recommendationsList");
+  const n = state.recommendations.length;
+  const navBadge = document.getElementById("navRecCount");
+  navBadge.textContent = n;
+  navBadge.classList.toggle("hidden", n === 0);
+  document.getElementById("recBadge").textContent = n;
+
+  if (!n) {
+    box.innerHTML = `<div class="empty-inline">${esc(t("discoverEmpty"))}</div>`;
+    return;
+  }
+
+  box.innerHTML = state.recommendations
+    .map((r) => {
+      const exeAttr = esc(r.exe_name);
+      const pathAttr = esc(r.exe_path || "");
+      const reasons = (r.reasons || []).map((x) => `<li>${esc(x)}</li>`).join("");
+      const evRows = (r.evidences || [])
+        .slice(-6)
+        .map(
+          (e) =>
+            `<div class="ev-row">[${esc(e.protocol)}] ${esc(e.remote_ip)}:${e.remote_port} (${esc(
+              e.country_code || "-"
+            )}) — ${esc(e.summary)}</div>`
+        )
+        .join("");
+
+      return `
+        <div class="rec-card">
+          <div class="rec-top">
+            <div class="rec-name-wrap">
+              <img class="rec-exe-icon" src="${esc(appIconUrl(r.exe_name, r.exe_path))}" alt="" loading="lazy" />
+              <span class="rec-name">${exeAttr}</span>
+            </div>
+            <span class="rec-score">${esc(t("riskScore", { score: r.score }))}</span>
+          </div>
+          <ul class="rec-reasons">${reasons}</ul>
+          <details class="ev-details">
+            <summary>${esc(t("viewEvidence", { n: (r.evidences || []).length }))}</summary>
+            ${evRows}
+          </details>
+          <div class="rec-actions">
+            <button type="button" class="btn btn-sm btn-green" data-action="quick-policy" data-exe="${exeAttr}" data-path="${pathAttr}" data-val="smart_proxy">${esc(t("policySmart"))}</button>
+            <button type="button" class="btn btn-sm btn-violet" data-action="quick-policy" data-exe="${exeAttr}" data-path="${pathAttr}" data-val="force_proxy">${esc(t("policyForce"))}</button>
+            <button type="button" class="btn btn-sm btn-soft" data-action="quick-policy" data-exe="${exeAttr}" data-path="${pathAttr}" data-val="direct_bypass">${esc(t("policyIgnore"))}</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderFlows() {
+  const box = document.getElementById("flowList");
+  if (!state.flows.length) {
+    box.innerHTML = `<div class="empty-inline">${esc(t("flowsEmpty"))}</div>`;
+    return;
+  }
+  const labels = {
+    tcp_proxy: t("flowTcp"),
+    dns_proxy: t("flowDns"),
+    quic_drop: t("flowQuic"),
+    udp_proxy: t("flowUdp"),
+    direct_skip: t("flowSkip"),
+  };
+  box.innerHTML = state.flows
+    .slice()
+    .reverse()
+    .slice(0, 80)
+    .map(
+      (f) => `
+      <div class="flow-row">
+        <span class="flow-tag ${esc(f.action)}">${esc(labels[f.action] || f.action)}</span>
+        <span title="PID ${f.pid}">${esc(f.exe_name)}</span>
+        <span>${esc(f.domain ? `${f.domain} (${f.target})` : f.target)}</span>
+      </div>
+    `
+    )
+    .join("");
+}
+
+function scheduleFlowRender() {
+  if (state.flowFrameScheduled) return;
+  state.flowFrameScheduled = true;
+  requestAnimationFrame(() => {
+    state.flowFrameScheduled = false;
+    renderFlows();
+  });
+}
+
+function scheduleRefresh(delayMs = 180) {
+  if (state.refreshTimer) clearTimeout(state.refreshTimer);
+  state.refreshTimer = setTimeout(() => {
+    state.refreshTimer = null;
+    refreshAll().catch((err) => showTransientAlert(t("errRefresh", { err: err.message })));
+  }, delayMs);
+}
+
+async function quickSetPolicy(exeName, policy, exePath = null) {
+  try {
+    await api("/api/rules", {
+      method: "POST",
+      body: JSON.stringify({ exe_name: exeName, exe_path: exePath || null, policy }),
+    });
+    await refreshAll();
+  } catch (err) {
+    showTransientAlert(t("errSetPolicy", { exe: exeName, err: err.message }));
+  }
+}
+
+async function updateRuleField(exeName, field, value) {
+  const existing = state.rules.find((r) => r.exe_name === exeName);
+  if (!existing) return;
+  try {
+    const updated = { ...existing, [field]: value };
+    await api("/api/rules", { method: "POST", body: JSON.stringify(updated) });
+    await refreshAll();
+  } catch (err) {
+    showTransientAlert(t("errUpdate", { exe: exeName, err: err.message }));
+  }
+}
+
+async function removeRule(exeName) {
+  try {
+    await api(`/api/rules/${encodeURIComponent(exeName)}`, { method: "DELETE" });
+    state.expandedRules.delete(exeName);
+    await refreshAll();
+  } catch (err) {
+    showTransientAlert(t("errDelete", { exe: exeName, err: err.message }));
+  }
+}
+
+async function triggerRescan() {
+  try {
+    await api("/api/control/rescan-v2rayn", { method: "POST" });
+    await refreshAll();
+  } catch (err) {
+    showTransientAlert(t("errRescan", { err: err.message }));
+  }
+}
+
+async function refreshAll() {
+  const [statusData, recs, rules, flows] = await Promise.all([
+    api("/api/status"),
+    api("/api/recommendations"),
+    api("/api/rules"),
+    api("/api/flows"),
+  ]);
+
+  latestSettings = statusData.settings || {};
+  if (
+    (latestSettings.ui_language === "zh" || latestSettings.ui_language === "en") &&
+    latestSettings.ui_language !== state.lang
+  ) {
+    state.lang = latestSettings.ui_language;
+    try {
+      localStorage.setItem("smarttun_lang", state.lang);
+    } catch (_) {}
+    applyStaticI18n();
+  }
+
+  state.lastStatusData = statusData;
+  state.perAppStatus = statusData.per_app_status || {};
+  state.recommendations = recs;
+  state.rules = rules;
+  state.flows = flows;
+
+  updateHeroAndSidebar(statusData.stats, statusData.paused, latestSettings);
+  renderAlerts(statusData);
+  renderRules();
+  renderRecommendations();
+  renderFlows();
+
+  document.getElementById("setHost").value = latestSettings.upstream_host || "127.0.0.1";
+  document.getElementById("setPort").value = latestSettings.upstream_port || 10808;
+  document.getElementById("setDns").value = latestSettings.remote_dns_server || "1.1.1.1";
+  document.getElementById("setThreshold").value = latestSettings.auto_recommend_threshold || 60;
+  document.getElementById("setV2rayDir").value = latestSettings.v2rayn_dir || "";
+  document.getElementById("setKillSwitch").checked = Boolean(latestSettings.strict_kill_switch);
+  document.getElementById("setCompanionPopup").checked =
+    latestSettings.companion_popup_on_v2rayn !== false;
+  document.getElementById("toggleCompanionTask").checked = Boolean(
+    statusData.companion_task_installed
+  );
+  renderPickerList();
+}
+
+function updatePickerLeadingIcon(exeName, exePath) {
+  const leading = document.getElementById("pickerLeading");
+  if (!leading) return;
+  if (exeName && exeName.includes(".")) {
+    leading.innerHTML = `<img src="${esc(appIconUrl(exeName, exePath))}" alt="" />`;
+  } else {
+    leading.innerHTML = SEARCH_SVG;
+  }
+}
+
+function setPickerOpen(open) {
+  state.pickerOpen = Boolean(open);
+  const dd = document.getElementById("pickerDropdown");
+  if (!dd) return;
+  dd.classList.toggle("hidden", !state.pickerOpen);
+  if (state.pickerOpen) {
+    renderPickerList();
+  }
+}
+
+function renderPickerList() {
+  const listEl = document.getElementById("pickerList");
+  const headerEl = document.getElementById("pickerHeaderLabel");
+  if (!listEl) return;
+
+  const query = (document.getElementById("inputExeName")?.value || "").trim().toLowerCase();
+  const managedSet = new Set(state.rules.map((r) => r.exe_name.toLowerCase()));
+
+  const filtered = state.runningApps.filter((app) => {
+    if (!query && !state.showSystemProcs && !app.is_user_app) {
+      return false;
+    }
+    if (!query) return true;
+    return (
+      app.exe_name.toLowerCase().includes(query) ||
+      (app.folder_hint || "").toLowerCase().includes(query)
+    );
+  });
+
+  if (headerEl) {
+    headerEl.textContent = query
+      ? t("pickerMatch", { n: filtered.length })
+      : state.showSystemProcs
+        ? t("pickerAllProcs", { n: filtered.length })
+        : t("pickerDesktopApps", { n: filtered.length });
+  }
+
+  if (!filtered.length) {
+    listEl.innerHTML = `<div class="picker-empty">${esc(
+      query ? t("pickerEmptyQuery", { q: query }) : t("pickerEmptyAll")
+    )}</div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .slice(0, 60)
+    .map((app) => {
+      const managed = managedSet.has(app.exe_name.toLowerCase());
+      const subParts = [];
+      if (app.folder_hint) subParts.push(app.folder_hint);
+      if (app.pid_count > 1) subParts.push(t("pickerProcsUnit", { n: app.pid_count }));
+      return `
+        <button type="button" class="picker-item" data-exe="${esc(app.exe_name)}" data-path="${esc(app.exe_path || "")}">
+          <img class="picker-item-icon" src="${esc(appIconUrl(app.exe_name, app.exe_path))}" alt="" loading="lazy" />
+          <div class="picker-item-info">
+            <div class="picker-item-name">${esc(app.exe_name)}</div>
+            <div class="picker-item-sub">${esc(subParts.join(" · ") || t("pickerSysProc"))}</div>
+          </div>
+          ${managed ? `<span class="picker-managed-tag">${esc(t("pickerManaged"))}</span>` : ""}
+        </button>
+      `;
+    })
+    .join("");
+}
+
+async function loadRunningProcesses() {
+  try {
+    state.runningApps = await api("/api/processes");
+    if (state.pickerOpen) renderPickerList();
+  } catch (_) {}
+}
+
+function connectWebSocket() {
+  const dot = document.getElementById("wsMiniDot");
+  const text = document.getElementById("wsMiniText");
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const qs = new URLSearchParams({ token: SESSION_TOKEN }).toString();
+  const ws = new WebSocket(`${proto}://${location.host}/ws/events?${qs}`);
+
+  ws.onopen = () => {
+    state.wsConnected = true;
+    dot.className = "dot ok";
+    text.textContent = t("wsOnline");
+  };
+
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "heartbeat") {
+        state.perAppStatus = msg.data.per_app_status || state.perAppStatus;
+        updateHeroAndSidebar(msg.data.stats, msg.data.paused, latestSettings);
+        renderRules();
+      } else if (msg.type === "stats") {
+        updateHeroAndSidebar(msg.data, state.paused, latestSettings);
+      } else if (msg.type === "flow") {
+        state.flows.push(msg.data);
+        if (state.flows.length > 150) state.flows.shift();
+        scheduleFlowRender();
+      } else if (
+        msg.type === "recommendation" ||
+        msg.type === "rules_updated" ||
+        msg.type === "upstream_change" ||
+        msg.type === "v2rayn_status"
+      ) {
+        scheduleRefresh(180);
+      }
+    } catch (_) {}
+  };
+
+  ws.onclose = () => {
+    state.wsConnected = false;
+    dot.className = "dot warn";
+    text.textContent = t("wsReconnecting");
+    setTimeout(connectWebSocket, 2200);
+  };
+}
+
+// 顶栏中 / 英文一键切换按钮
+document.getElementById("btnLangToggle").addEventListener("click", () => {
+  setLanguage(state.lang === "zh" ? "en" : "zh", { persist: true });
+});
+
+// 统一事件委托（零内联 onclick/onchange，严格满足 CSP script-src 'self' 且杜绝 DOM XSS）
+document.addEventListener("click", (ev) => {
+  const target = ev.target.closest("[data-action]");
+  if (target) {
+    const action = target.dataset.action;
+    const exe = target.dataset.exe || "";
+    const val = target.dataset.val || "";
+    const path = target.dataset.path || null;
+
+    if (action === "rule-policy" && exe && val) {
+      updateRuleField(exe, "policy", val);
+    } else if (action === "quick-policy" && exe && val) {
+      quickSetPolicy(exe, val, path);
+    } else if (action === "toggle-adv" && exe) {
+      if (state.expandedRules.has(exe)) state.expandedRules.delete(exe);
+      else state.expandedRules.add(exe);
+      renderRules();
+    } else if (action === "remove-rule" && exe) {
+      removeRule(exe);
+    } else if (action === "rescan") {
+      triggerRescan();
+    }
+    return;
+  }
+
+  const picker = document.getElementById("appPicker");
+  if (picker && !picker.contains(ev.target)) {
+    setPickerOpen(false);
+  }
+});
+
+document.addEventListener("change", (ev) => {
+  const input = ev.target;
+  if (input && input.dataset && input.dataset.ruleFlag && input.dataset.exe) {
+    updateRuleField(input.dataset.exe, input.dataset.ruleFlag, Boolean(input.checked));
+  }
+});
+
+document.getElementById("pickerList").addEventListener("mousedown", (ev) => {
+  const btn = ev.target.closest(".picker-item");
+  if (!btn) return;
+  ev.preventDefault();
+  const exe = btn.dataset.exe || "";
+  const path = btn.dataset.path || null;
+  const input = document.getElementById("inputExeName");
+  input.value = exe;
+  state.selectedExePath = path;
+  updatePickerLeadingIcon(exe, path);
+  setPickerOpen(false);
+});
+
+document.querySelectorAll(".nav-item").forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+
+document.querySelectorAll("#addPolicySeg .seg-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.addPolicy = btn.dataset.val;
+    document.querySelectorAll("#addPolicySeg .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+  });
+});
+
+document.getElementById("addRuleForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("inputExeName");
+  const exe = input.value.trim();
+  if (!exe) return;
+  await quickSetPolicy(exe, state.addPolicy, state.selectedExePath);
+  input.value = "";
+  state.selectedExePath = null;
+  updatePickerLeadingIcon("", null);
+  setPickerOpen(false);
+});
+
+const exeInputEl = document.getElementById("inputExeName");
+exeInputEl.addEventListener("focus", () => setPickerOpen(true));
+exeInputEl.addEventListener("input", () => {
+  state.selectedExePath = null;
+  const val = exeInputEl.value.trim();
+  const exact = state.runningApps.find((a) => a.exe_name.toLowerCase() === val.toLowerCase());
+  updatePickerLeadingIcon(val, exact ? exact.exe_path : null);
+  setPickerOpen(true);
+});
+
+document.getElementById("btnTogglePicker").addEventListener("click", () => {
+  setPickerOpen(!state.pickerOpen);
+  if (state.pickerOpen) exeInputEl.focus();
+});
+
+document.getElementById("chkShowSystemProcs").addEventListener("change", (e) => {
+  state.showSystemProcs = Boolean(e.target.checked);
+  renderPickerList();
+});
+
+document.getElementById("setCompanionPopup").addEventListener("change", async (e) => {
+  try {
+    await api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({ companion_popup_on_v2rayn: Boolean(e.target.checked) }),
+    });
+  } catch (err) {
+    showTransientAlert(t("errCompanionPopup", { err: err.message }));
+  }
+});
+
+document.getElementById("doctorForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const exe = document.getElementById("doctorExeInput").value.trim();
+  const duration = Number(document.getElementById("doctorDuration").value);
+  const btn = document.getElementById("btnRunDoctor");
+  const box = document.getElementById("doctorResult");
+  if (!exe) return;
+
+  btn.disabled = true;
+  btn.textContent = t("btnDoctorRunning", { n: duration });
+  box.classList.remove("hidden");
+  box.innerHTML = `<div class="empty-inline">${esc(t("doctorObserving", { exe }))}</div>`;
+
+  try {
+    const r = await api("/api/doctor", {
+      method: "POST",
+      body: JSON.stringify({ exe_name: exe, duration }),
+    });
+    const exeAttr = esc(r.exe_name);
+    const reasons = (r.reasons || []).map((x) => `<li>${esc(x)}</li>`).join("");
+    box.innerHTML = `
+      <div class="rec-top">
+        <span class="rec-name">${exeAttr}</span>
+        <span class="rec-score">${esc(r.verdict)} · ${r.score}/100</span>
+      </div>
+      <ul class="rec-reasons">${reasons}</ul>
+      <div class="rec-actions">
+        <button type="button" class="btn btn-sm btn-green" data-action="quick-policy" data-exe="${exeAttr}" data-val="smart_proxy">${esc(t("doctorSetSmart"))}</button>
+        <button type="button" class="btn btn-sm btn-violet" data-action="quick-policy" data-exe="${exeAttr}" data-val="force_proxy">${esc(t("doctorSetForce"))}</button>
+        <button type="button" class="btn btn-sm btn-soft" data-action="quick-policy" data-exe="${exeAttr}" data-val="direct_bypass">${esc(t("doctorSetDirect"))}</button>
+      </div>
+    `;
+  } catch (err) {
+    box.innerHTML = `<div class="alert-bar">${esc(t("doctorFailed", { err: err.message }))}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = t("btnDoctor");
+  }
+});
+
+document.getElementById("toggleCompanionTask").addEventListener("change", async (e) => {
+  const checkbox = e.target;
+  const msgEl = document.getElementById("companionMsg");
+  checkbox.disabled = true;
+  try {
+    const res = await api("/api/control/companion-task", {
+      method: "POST",
+      body: JSON.stringify({ enabled: checkbox.checked }),
+    });
+    checkbox.checked = Boolean(res.installed);
+    msgEl.textContent = res.message;
+    msgEl.classList.remove("hidden");
+  } catch (err) {
+    checkbox.checked = !checkbox.checked;
+    msgEl.textContent = t("errOp", { err: err.message });
+    msgEl.classList.remove("hidden");
+  } finally {
+    checkbox.disabled = false;
+  }
+});
+
+document.getElementById("settingsForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({
+        upstream_host: document.getElementById("setHost").value.trim(),
+        upstream_port: Number(document.getElementById("setPort").value),
+        remote_dns_server: document.getElementById("setDns").value.trim(),
+        auto_recommend_threshold: Number(document.getElementById("setThreshold").value),
+        v2rayn_dir: document.getElementById("setV2rayDir").value.trim(),
+        strict_kill_switch: document.getElementById("setKillSwitch").checked,
+      }),
+    });
+    const hint = document.getElementById("settingsSavedHint");
+    hint.classList.remove("hidden");
+    setTimeout(() => hint.classList.add("hidden"), 2200);
+    await refreshAll();
+  } catch (err) {
+    showTransientAlert(t("errSaveSettings", { err: err.message }));
+  }
+});
+
+document.getElementById("btnTogglePause").addEventListener("click", async () => {
+  await api(state.paused ? "/api/control/resume" : "/api/control/pause", { method: "POST" });
+  await refreshAll();
+});
+
+document.getElementById("btnRescan").addEventListener("click", triggerRescan);
+
+document.getElementById("btnProbeNow").addEventListener("click", async () => {
+  await api("/api/control/probe-upstream", { method: "POST" });
+  await refreshAll();
+});
+
+document.getElementById("btnElevate").addEventListener("click", async () => {
+  await api("/api/control/elevate", { method: "POST" });
+});
+
+let nativeInitialized = false;
+function initNativeWindowControls() {
+  if (nativeInitialized) return;
+  const controls = document.getElementById("windowControls");
+  const titlebar = document.getElementById("titlebar");
+  const resizeBox = document.getElementById("resizeHandles");
+  const hasNativeApi = Boolean(window.pywebview && window.pywebview.api);
+  if (!hasNativeApi || !controls) return;
+  nativeInitialized = true;
+
+  controls.classList.remove("hidden");
+  if (resizeBox) {
+    resizeBox.classList.remove("hidden");
+    resizeBox.querySelectorAll(".resize-handle").forEach((handle) => {
+      handle.addEventListener("mousedown", (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        const dir = handle.dataset.resize;
+        if (dir && typeof window.pywebview.api.start_resize === "function") {
+          window.pywebview.api.start_resize(dir);
+        }
+      });
+    });
+  }
+
+  const btnPick = document.getElementById("btnPickExeFile");
+  if (btnPick && typeof window.pywebview.api.pick_exe_file === "function") {
+    btnPick.classList.remove("hidden");
+    btnPick.addEventListener("click", async () => {
+      const picked = await window.pywebview.api.pick_exe_file();
+      if (picked && picked.exe_name) {
+        const input = document.getElementById("inputExeName");
+        input.value = picked.exe_name;
+        state.selectedExePath = picked.exe_path || null;
+        updatePickerLeadingIcon(picked.exe_name, picked.exe_path);
+        setPickerOpen(false);
+      }
+    });
+  }
+
+  document.getElementById("btnWinMin").addEventListener("click", () => {
+    window.pywebview.api.minimize();
+  });
+  document.getElementById("btnWinMax").addEventListener("click", () => {
+    window.pywebview.api.toggle_maximize();
+  });
+  document.getElementById("btnWinClose").addEventListener("click", () => {
+    window.pywebview.api.close_window();
+  });
+  titlebar.addEventListener("dblclick", (ev) => {
+    if (ev.target.closest(".window-controls") || ev.target.closest(".lang-toggle")) return;
+    window.pywebview.api.toggle_maximize();
+  });
+}
+
+document.addEventListener("contextmenu", (ev) => {
+  const tag = (ev.target && ev.target.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA") return;
+  ev.preventDefault();
+});
+
+window.addEventListener("pywebviewready", initNativeWindowControls);
+if (window.pywebview && window.pywebview.api) {
+  initNativeWindowControls();
+}
+
+applyStaticI18n();
+refreshAll();
+loadRunningProcesses();
+connectWebSocket();
+setInterval(loadRunningProcesses, 20000);

@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="smarttun-token" content="__SMARTTUN_TOKEN__" />
+  <title>SmartTun — v2rayN 智能接管</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="desktop-frame">
+    <!-- 8 方向隐形原生边缘拉伸热区（仅在无边框原生窗口下激活） -->
+    <div class="resize-handles hidden" id="resizeHandles">
+      <div class="resize-handle resize-n" data-resize="n"></div>
+      <div class="resize-handle resize-s" data-resize="s"></div>
+      <div class="resize-handle resize-e" data-resize="e"></div>
+      <div class="resize-handle resize-w" data-resize="w"></div>
+      <div class="resize-handle resize-nw" data-resize="nw"></div>
+      <div class="resize-handle resize-ne" data-resize="ne"></div>
+      <div class="resize-handle resize-sw" data-resize="sw"></div>
+      <div class="resize-handle resize-se" data-resize="se"></div>
+    </div>
+
+    <!-- 一体化无边框原生标题栏（左侧与侧边栏齐平，支持拖拽与双击最大化） -->
+    <header class="titlebar pywebview-drag-region" id="titlebar">
+      <div class="titlebar-brand">
+        <img src="/favicon.png" alt="SmartTun" class="titlebar-icon" draggable="false" />
+        <span class="titlebar-name">SmartTun</span>
+        <span class="titlebar-tag" data-i18n="brandTag">v2rayN 智能分流</span>
+      </div>
+      <div class="titlebar-spacer"></div>
+      <button type="button" class="lang-toggle" id="btnLangToggle" data-i18n-title="btnLangTitle" title="切换中 / 英文界面">
+        <span class="lang-opt active" data-lang="zh">中</span>
+        <span class="lang-sep">/</span>
+        <span class="lang-opt" data-lang="en">EN</span>
+      </button>
+      <div class="window-controls hidden" id="windowControls">
+        <button type="button" class="win-btn" id="btnWinMin" data-i18n-title="winMin" title="最小化" aria-label="Minimize">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" class="win-btn" id="btnWinMax" data-i18n-title="winMax" title="最大化 / 还原" aria-label="Maximize">
+          <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.2" y="1.2" width="7.6" height="7.6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button type="button" class="win-btn win-close" id="btnWinClose" data-i18n-title="winClose" title="最小化到托盘" aria-label="Close">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 全窗口贴边双栏桌面主工作区 -->
+    <div class="desktop-body">
+      <aside class="sidebar">
+        <nav class="nav-list">
+          <button class="nav-item active" data-tab="apps">
+            <span class="nav-ico">❖</span>
+            <span data-i18n="navApps">软件分流</span>
+            <span class="nav-count" id="navRuleCount">0</span>
+          </button>
+          <button class="nav-item" data-tab="discover">
+            <span class="nav-ico">✦</span>
+            <span data-i18n="navDiscover">自动发现</span>
+            <span class="nav-count accent hidden" id="navRecCount">0</span>
+          </button>
+          <button class="nav-item" data-tab="flows">
+            <span class="nav-ico">≡</span>
+            <span data-i18n="navFlows">实时记录</span>
+          </button>
+          <button class="nav-item" data-tab="settings">
+            <span class="nav-ico">⚙</span>
+            <span data-i18n="navSettings">伴生与设置</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="mini-status">
+            <span class="dot" id="upstreamMiniDot"></span>
+            <span id="upstreamMiniText">探测 127.0.0.1:10808...</span>
+          </div>
+          <div class="mini-status">
+            <span class="dot" id="wsMiniDot"></span>
+            <span id="wsMiniText">实时监测连接中</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="content-scroll">
+        <div class="content-inner">
+          <!-- 极致简洁全局成功接管状态大横幅 -->
+          <section class="hero-banner state-readonly" id="heroBanner">
+            <div class="hero-left">
+              <div class="hero-indicator" id="heroIndicator"></div>
+              <div class="hero-copy">
+                <div class="hero-title-row">
+                  <h1 id="heroTitle">正在检测接管链路...</h1>
+                  <span class="hero-chip" id="heroMetricChip">活跃 0 条 · 0 B</span>
+                </div>
+                <p id="heroSubtitle">正在核对 WinDivert 驱动与 v2rayN 上游 SOCKS5 握手状态</p>
+              </div>
+            </div>
+            <div class="hero-actions">
+              <button class="btn btn-soft hidden" id="btnProbeNow" data-i18n="btnProbe">重新探测</button>
+              <button class="btn btn-primary hidden" id="btnElevate" data-i18n="btnElevate">以管理员重启</button>
+              <button class="btn btn-soft" id="btnTogglePause" data-i18n="btnPause">暂停</button>
+            </div>
+          </section>
+
+          <div id="alertStack" class="alert-stack"></div>
+
+          <!-- 页面 1：软件分流（默认首屏） -->
+          <section class="tab-panel active" id="tab-apps">
+            <div class="surface-card add-bar-card">
+              <form id="addRuleForm" class="add-form">
+                <div class="app-picker" id="appPicker">
+                  <div class="picker-input-box">
+                    <span class="picker-leading" id="pickerLeading">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    </span>
+                    <input
+                      type="text"
+                      id="inputExeName"
+                      data-i18n-placeholder="searchPlaceholder"
+                      placeholder="搜索运行中的软件，或输入进程名..."
+                      autocomplete="off"
+                      required
+                    />
+                    <button type="button" class="picker-tool-btn hidden" id="btnPickExeFile" data-i18n-title="pickExeTitle" title="从电脑浏览选择 .exe 软件">📂</button>
+                    <button type="button" class="picker-tool-btn" id="btnTogglePicker" data-i18n-title="togglePickerTitle" title="展开运行中的软件">▾</button>
+                  </div>
+                  <div class="picker-dropdown hidden" id="pickerDropdown">
+                    <div class="picker-head">
+                      <span id="pickerHeaderLabel">运行中的桌面软件</span>
+                      <label class="picker-sys-toggle">
+                        <input type="checkbox" id="chkShowSystemProcs" />
+                        <span data-i18n="pickerShowSys">含系统进程</span>
+                      </label>
+                    </div>
+                    <div class="picker-list" id="pickerList"></div>
+                  </div>
+                </div>
+                <div class="seg-control" id="addPolicySeg">
+                  <button type="button" class="seg-btn active" data-val="smart_proxy" data-i18n="policySmart">智能接管</button>
+                  <button type="button" class="seg-btn" data-val="force_proxy" data-i18n="policyForce">强制全代理</button>
+                  <button type="button" class="seg-btn" data-val="direct_bypass" data-i18n="policyDirect">直连加速</button>
+                </div>
+                <button type="submit" class="btn btn-primary" data-i18n="btnAddApp">添加软件</button>
+              </form>
+            </div>
+
+            <div class="section-meta">
+              <span data-i18n="managedTitle">已管理软件</span>
+              <span class="meta-hint" data-i18n="managedHint">绿点 = 正在成功接管中 · 灰点 = 待命 / 未产生新连接</span>
+            </div>
+
+            <div id="rulesList" class="app-list">
+              <div class="empty-card">还没有配置分流软件。你可以从上方添加，或在“自动发现”里一键确认需要接管的海外软件。</div>
+            </div>
+          </section>
+
+          <!-- 页面 2：自动发现与主动体检 -->
+          <section class="tab-panel" id="tab-discover">
+            <div class="surface-card">
+              <div class="card-head">
+                <div>
+                  <h2 data-i18n="discoverTitle">自动发现的绕过代理软件</h2>
+                  <p class="card-sub" data-i18n="discoverSub">本地零成本离线 GeoIP 持续观察，过滤国内直连，仅提醒绕过系统代理直连海外的可疑程序</p>
+                </div>
+                <span class="pill-count" id="recBadge">0</span>
+              </div>
+              <div id="recommendationsList" class="rec-stack"></div>
+            </div>
+
+            <div class="surface-card">
+              <div class="card-head">
+                <div>
+                  <h2 data-i18n="doctorTitle">主动软件体检 (Doctor)</h2>
+                  <p class="card-sub" data-i18n="doctorSub">遇到某个软件进不去？给它跑几秒钟体检，立刻看清是不是绕过了代理</p>
+                </div>
+              </div>
+              <form id="doctorForm" class="add-form">
+                <input
+                  type="text"
+                  id="doctorExeInput"
+                  data-i18n-placeholder="doctorPlaceholder"
+                  placeholder="输入要体检的程序名（如 discord.exe / spotify.exe）"
+                  required
+                />
+                <select id="doctorDuration" class="clean-select">
+                  <option value="8">8s</option>
+                  <option value="12" selected>12s</option>
+                  <option value="20">20s</option>
+                </select>
+                <button type="submit" class="btn btn-primary" id="btnRunDoctor" data-i18n="btnDoctor">开始体检</button>
+              </form>
+              <div id="doctorResult" class="doctor-card hidden"></div>
+            </div>
+          </section>
+
+          <!-- 页面 3：实时接管记录 -->
+          <section class="tab-panel" id="tab-flows">
+            <div class="surface-card">
+              <div class="card-head">
+                <div>
+                  <h2 data-i18n="flowsTitle">实时单进程接管记录</h2>
+                  <p class="card-sub" data-i18n="flowsSub">这里只会出现被你选中的软件流量；国内常规软件完全不经过这里，零损耗原生直连</p>
+                </div>
+                <div class="mini-counters">
+                  <span>TCP <strong id="statTcp">0</strong></span>
+                  <span>DNS <strong id="statDns">0</strong></span>
+                  <span><span data-i18n="statQuicLabel">QUIC降级</span> <strong id="statQuic">0</strong></span>
+                  <span>UDP <strong id="statUdp">0</strong></span>
+                </div>
+              </div>
+              <div id="flowList" class="flow-table"></div>
+            </div>
+          </section>
+
+          <!-- 页面 4：无感伴生与设置 -->
+          <section class="tab-panel" id="tab-settings">
+            <div class="surface-card">
+              <div class="setting-row">
+                <div>
+                  <h2 data-i18n="companionTitle">随原版 v2rayN 无感伴生启动</h2>
+                  <p class="card-sub" data-i18n="companionSub">
+                    开启后注册免 UAC 弹窗的 Windows 后台伴生任务并立即在当前会话生效：平时零占用休眠，只要打开原版 v2rayN，1~2 秒内自动唤醒 SmartTun 接管；关闭 v2rayN 自动静默收起。
+                  </p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="toggleCompanionTask" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row compact">
+                <div>
+                  <div class="setting-label" data-i18n="companionPopupTitle">打开 v2rayN 时自动弹出 SmartTun 主界面</div>
+                  <div class="card-sub" data-i18n="companionPopupSub">开启后每次启动 v2rayN 会顺便把本界面弹到前台方便选软件；关闭则静默在托盘工作</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="setCompanionPopup" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div id="companionMsg" class="inline-feedback hidden"></div>
+            </div>
+
+            <div class="surface-card">
+              <div class="card-head">
+                <div>
+                  <h2 data-i18n="settingsTitle">代理联动与防泄漏设置</h2>
+                  <p class="card-sub" data-i18n="settingsSub">自动读取 v2rayN 本地端口与离线 GeoIP 库，也兼容任意本地 SOCKS5 代理</p>
+                </div>
+                <button class="btn btn-soft" type="button" id="btnRescan" data-i18n="btnRescan">同步 v2rayN</button>
+              </div>
+
+              <form id="settingsForm" class="settings-form">
+                <div class="field-grid">
+                  <label class="field">
+                    <span data-i18n="fieldHost">代理主机</span>
+                    <input type="text" id="setHost" value="127.0.0.1" />
+                  </label>
+                  <label class="field">
+                    <span data-i18n="fieldPort">本地 SOCKS5 端口</span>
+                    <input type="number" id="setPort" value="10808" min="1" max="65535" />
+                  </label>
+                  <label class="field">
+                    <span data-i18n="fieldDns">远程防泄漏 DNS</span>
+                    <input type="text" id="setDns" value="1.1.1.1" />
+                  </label>
+                  <label class="field">
+                    <span data-i18n="fieldThreshold">自动发现打分阈值 (20-100)</span>
+                    <input type="number" id="setThreshold" value="60" min="20" max="100" />
+                  </label>
+                  <label class="field span-2">
+                    <span data-i18n="fieldV2Dir">v2rayN 安装目录</span>
+                    <input type="text" id="setV2rayDir" data-i18n-placeholder="fieldV2DirPh" placeholder="例如 E:\v2rayN-windows-64\v2rayN-windows-64" />
+                  </label>
+                </div>
+
+                <div class="setting-row compact">
+                  <div>
+                    <div class="setting-label" data-i18n="killSwitchTitle">严格防泄漏模式（Kill-Switch）</div>
+                    <div class="card-sub" data-i18n="killSwitchSub">默认关闭（v2rayN 没开时自动放行防断网）；开启后，v2rayN 未启动时也将拦截名单内软件防止暴露地区</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="setKillSwitch" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary" data-i18n="btnSave">保存设置</button>
+                  <span id="settingsSavedHint" class="saved-hint hidden" data-i18n="savedHint">✓ 已保存并热生效</span>
+                </div>
+              </form>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/static/i18n.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
