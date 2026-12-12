@@ -188,3 +188,41 @@ def test_dns_parsing_and_nat_tables() -> None:
     assert nat.get(54321) is newer
     assert nat.remove_if_same(54321, newer) is True
     assert nat.active_count() == 0
+
+
+def test_adversarial_packet_and_nat_bounds() -> None:
+    import pytest
+
+    # 1. 超长 UDP 载荷与越界端口必须明确报错而非触发 struct.error / 截断
+    with pytest.raises(ValueError, match="UDP"):
+        build_ipv4_udp_packet("1.1.1.1", 53, "192.168.1.50", 60000, b"x" * 65508)
+    with pytest.raises(ValueError, match="端口"):
+        build_ipv4_udp_packet("1.1.1.1", 70000, "192.168.1.50", 60000, b"ok")
+
+    # 2. 畸形 SNI（含控制符/空格）必须被安全拒绝
+    bad_hello = _build_tls_client_hello("evil host\r\n")
+    assert extract_tls_sni(bad_hello) is None
+
+    # 3. DNS 压缩指针自环、保留标签位与超大 ancount 不得死循环或崩溃
+    loop_dns = struct.pack("!HHHHHH", 1, 0x8180, 1, 1, 0, 0) + b"\xc0\x0c\x00\x01\x00\x01"
+    assert parse_dns_query_name(loop_dns) is None
+    bad_label_dns = struct.pack("!HHHHHH", 1, 0x0100, 1, 0, 0, 0) + b"\x41a\x00\x00\x01\x00\x01"
+    assert parse_dns_query_name(bad_label_dns) is None
+    huge_counts_dns = struct.pack("!HHHHHH", 1, 0x8180, 1, 65535, 0, 0) + b"\x01a\x00\x00\x01\x00\x01"
+    assert extract_dns_a_records(huge_counts_dns) == (None, [])
+
+    # 4. NatTable 在海量连接洪泛下自动淘汰，内存保持有界
+    bounded = NatTable(idle_ttl=300.0, max_entries=64)
+    for p in range(10000, 10200):
+        bounded.put(
+            NatEntry(
+                app_local_ip="192.168.1.50",
+                app_local_port=p,
+                orig_dst_ip="1.1.1.1",
+                orig_dst_port=443,
+                pid=100,
+                exe_name="flood.exe",
+                policy=AppPolicy.SMART_PROXY,
+            )
+        )
+    assert bounded.active_count() <= 64

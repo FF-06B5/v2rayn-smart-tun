@@ -33,9 +33,10 @@ class NatEntry:
 class NatTable:
     """线程安全的 TCP 反射 NAT 状态表，按 `app_local_port` 索引。"""
 
-    def __init__(self, idle_ttl: float = 300.0) -> None:
+    def __init__(self, idle_ttl: float = 300.0, max_entries: int = 4096) -> None:
         self._lock = threading.RLock()
         self._idle_ttl = idle_ttl
+        self._max_entries = max(64, max_entries)
         self._entries: dict[int, NatEntry] = {}
 
     def put(self, entry: NatEntry) -> None:
@@ -43,6 +44,15 @@ class NatTable:
         entry.created_at = entry.created_at or now
         entry.last_active = now
         with self._lock:
+            if len(self._entries) >= self._max_entries and entry.app_local_port not in self._entries:
+                self._prune_locked(now)
+                if len(self._entries) >= self._max_entries:
+                    # 淘汰最久未活跃的一批条目，防止异常进程 SYN 洪泛耗尽内存
+                    oldest = sorted(
+                        self._entries.items(), key=lambda kv: kv[1].last_active
+                    )[: max(1, self._max_entries // 4)]
+                    for port, _ in oldest:
+                        del self._entries[port]
             self._entries[entry.app_local_port] = entry
 
     def get(self, app_local_port: int, *, touch: bool = True) -> NatEntry | None:
@@ -77,17 +87,19 @@ class NatTable:
                 counts[key] = counts.get(key, 0) + 1
         return counts
 
+    def _prune_locked(self, now: float) -> int:
+        expired = [
+            port
+            for port, entry in self._entries.items()
+            if (now - entry.last_active) > self._idle_ttl
+        ]
+        for port in expired:
+            del self._entries[port]
+        return len(expired)
+
     def prune_expired(self) -> int:
-        now = time.time()
         with self._lock:
-            expired = [
-                port
-                for port, entry in self._entries.items()
-                if (now - entry.last_active) > self._idle_ttl
-            ]
-            for port in expired:
-                del self._entries[port]
-            return len(expired)
+            return self._prune_locked(time.time())
 
 
 class DnsDomainCache:

@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import re
 import socket
 import struct
 from dataclasses import dataclass
 
 PROTO_TCP = 6
 PROTO_UDP = 17
+_SAFE_DOMAIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$")
 
 
 @dataclass(slots=True)
@@ -190,6 +192,10 @@ def build_ipv4_udp_packet(
     ip_id: int = 0x4242,
 ) -> bytearray:
     """构造一个校验和完整的 IPv4 + UDP 数据包（用于注入 DNS 响应或 UDP 代理回包）。"""
+    if len(payload) > 65507:
+        raise ValueError(f"UDP 载荷超出 IPv4 最大长度：{len(payload)}")
+    if not (0 <= src_port <= 65535 and 0 <= dst_port <= 65535):
+        raise ValueError("UDP 端口号超出 0..65535 合法范围")
     udp_len = 8 + len(payload)
     total_len = 20 + udp_len
     ip_header = struct.pack(
@@ -275,9 +281,12 @@ def extract_tls_sni(data: bytes) -> str | None:
                 s_pos += 3
                 if name_type == 0x00 and s_pos + name_len <= s_end:
                     try:
-                        return data[s_pos : s_pos + name_len].decode("ascii").lower()
+                        host = data[s_pos : s_pos + name_len].decode("ascii").lower().rstrip(".")
                     except UnicodeDecodeError:
                         return None
+                    if host and len(host) <= 253 and _SAFE_DOMAIN_RE.match(host):
+                        return host
+                    return None
                 s_pos += name_len
         pos += ext_len
     return None
@@ -297,23 +306,32 @@ def _read_dns_name(wire: bytes, offset: int) -> tuple[str, int] | None:
         if length == 0:
             if not jumped:
                 next_offset = pos + 1
-            return ".".join(labels).lower(), next_offset
+            domain = ".".join(labels).lower()
+            if len(domain) > 253:
+                return None
+            return domain, next_offset
         if (length & 0xC0) == 0xC0:
             if pos + 1 >= len(wire):
                 return None
             ptr = ((length & 0x3F) << 8) | wire[pos + 1]
+            if ptr >= len(wire):
+                return None
             if not jumped:
                 next_offset = pos + 2
                 jumped = True
             pos = ptr
             continue
+        if (length & 0xC0) != 0:
+            # RFC 1035：拒绝保留标签位（0x40 / 0x80）防止畸形解析
+            return None
         pos += 1
         if pos + length > len(wire):
             return None
         try:
-            labels.append(wire[pos : pos + length].decode("ascii", errors="ignore"))
-        except Exception:
+            label = wire[pos : pos + length].decode("ascii")
+        except UnicodeDecodeError:
             return None
+        labels.append(label)
         pos += length
     return None
 
@@ -334,6 +352,8 @@ def extract_dns_a_records(wire: bytes) -> tuple[str | None, list[tuple[str, int]
     if len(wire) < 12:
         return None, []
     qdcount, ancount = struct.unpack_from("!HH", wire, 4)
+    if qdcount > 32 or ancount > 128:
+        return None, []
     pos = 12
     query_domain: str | None = None
 

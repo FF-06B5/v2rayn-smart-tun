@@ -54,27 +54,39 @@
     <div class="desktop-body">
       <aside class="sidebar">
         <nav class="nav-list">
-          <button class="nav-item active" data-tab="apps">
-            <span class="nav-ico">❖</span>
+          <button type="button" class="nav-item active" data-tab="apps">
+            <span class="nav-ico" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            </span>
             <span data-i18n="navApps">软件分流</span>
             <span class="nav-count" id="navRuleCount">0</span>
           </button>
-          <button class="nav-item" data-tab="discover">
-            <span class="nav-ico">✦</span>
+          <button type="button" class="nav-item" data-tab="discover">
+            <span class="nav-ico" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="2.5"/></svg>
+            </span>
             <span data-i18n="navDiscover">自动发现</span>
             <span class="nav-count accent hidden" id="navRecCount">0</span>
           </button>
-          <button class="nav-item" data-tab="flows">
-            <span class="nav-ico">≡</span>
+          <button type="button" class="nav-item" data-tab="flows">
+            <span class="nav-ico" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </span>
             <span data-i18n="navFlows">实时记录</span>
           </button>
-          <button class="nav-item" data-tab="settings">
-            <span class="nav-ico">⚙</span>
+          <button type="button" class="nav-item" data-tab="settings">
+            <span class="nav-ico" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            </span>
             <span data-i18n="navSettings">伴生与设置</span>
           </button>
         </nav>
 
         <div class="sidebar-footer">
+          <div class="zero-nic-pill">
+            <span class="zero-nic-dot"></span>
+            <span data-i18n="zeroNicBadge">零虚拟网卡 · 不改系统路由</span>
+          </div>
           <div class="mini-status">
             <span class="dot" id="upstreamMiniDot"></span>
             <span id="upstreamMiniText">探测 127.0.0.1:10808...</span>
@@ -88,23 +100,48 @@
 
       <main class="content-scroll">
         <div class="content-inner">
-          <!-- 极致简洁全局成功接管状态大横幅 -->
+          <!-- 极致简洁全局成功接管状态大横幅 + 三段式零虚拟网卡实时链路图 -->
           <section class="hero-banner state-readonly" id="heroBanner">
-            <div class="hero-left">
-              <div class="hero-indicator" id="heroIndicator"></div>
-              <div class="hero-copy">
-                <div class="hero-title-row">
-                  <h1 id="heroTitle">正在检测接管链路...</h1>
-                  <span class="hero-chip" id="heroMetricChip">活跃 0 条 · 0 B</span>
+            <div class="hero-top-row">
+              <div class="hero-left">
+                <div class="hero-indicator" id="heroIndicator"></div>
+                <div class="hero-copy">
+                  <div class="hero-title-row">
+                    <h1 id="heroTitle">正在检测接管链路...</h1>
+                    <span class="hero-chip" id="heroMetricChip">活跃 0 条 · 0 B</span>
+                  </div>
+                  <p id="heroSubtitle">正在核对 WinDivert 驱动与 v2rayN 上游 SOCKS5 握手状态</p>
                 </div>
-                <p id="heroSubtitle">正在核对 WinDivert 驱动与 v2rayN 上游 SOCKS5 握手状态</p>
+              </div>
+              <div class="hero-actions">
+                <button type="button" class="btn btn-soft hidden" id="btnProbeNow" data-i18n="btnProbe">重新探测</button>
+                <button type="button" class="btn btn-primary hidden" id="btnElevate" data-i18n="btnElevate">以管理员重启</button>
+                <button type="button" class="btn btn-soft" id="btnTogglePause" data-i18n="btnPause">暂停</button>
+                <button type="button" class="btn btn-soft btn-with-ico" id="btnRestart" data-i18n-title="btnRestartTitle" title="平滑重启 SmartTun">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                  <span id="btnRestartLabel" data-i18n="btnRestart">重启</span>
+                </button>
               </div>
             </div>
-            <div class="hero-actions">
-              <button type="button" class="btn btn-soft hidden" id="btnProbeNow" data-i18n="btnProbe">重新探测</button>
-              <button type="button" class="btn btn-primary hidden" id="btnElevate" data-i18n="btnElevate">以管理员重启</button>
-              <button type="button" class="btn btn-soft" id="btnTogglePause" data-i18n="btnPause">暂停</button>
-              <button type="button" class="btn btn-soft" id="btnRestart" data-i18n="btnRestart" data-i18n-title="btnRestartTitle" title="平滑重启 SmartTun">重启</button>
+
+            <div class="pipeline-strip" id="pipelineStrip">
+              <div class="pipe-group">
+                <span class="pipe-node" id="pipeAppsNode">
+                  <span class="pipe-dot" id="pipeAppsDot"></span>
+                  <span id="pipeAppsText">接管名单 0</span>
+                </span>
+                <span class="pipe-arrow">→</span>
+                <span class="pipe-node" id="pipeDriverNode">
+                  <span class="pipe-dot" id="pipeDriverDot"></span>
+                  <span id="pipeDriverText">WinDivert 驱动</span>
+                </span>
+                <span class="pipe-arrow">→</span>
+                <span class="pipe-node" id="pipeUpstreamNode">
+                  <span class="pipe-dot" id="pipeUpstreamDot"></span>
+                  <span id="pipeUpstreamText">v2rayN :10808</span>
+                </span>
+              </div>
+              <span class="pipe-direct-tag" id="pipeDirectTag" data-i18n="pipeDirectNote">其他国内软件 · 原生直连</span>
             </div>
           </section>
 
@@ -127,8 +164,12 @@
                       autocomplete="off"
                       required
                     />
-                    <button type="button" class="picker-tool-btn hidden" id="btnPickExeFile" data-i18n-title="pickExeTitle" title="从电脑浏览选择 .exe 软件">📂</button>
-                    <button type="button" class="picker-tool-btn" id="btnTogglePicker" data-i18n-title="togglePickerTitle" title="展开运行中的软件">▾</button>
+                    <button type="button" class="picker-tool-btn hidden" id="btnPickExeFile" data-i18n-title="pickExeTitle" title="从电脑浏览选择 .exe 软件" aria-label="Browse">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                    </button>
+                    <button type="button" class="picker-tool-btn" id="btnTogglePicker" data-i18n-title="togglePickerTitle" title="展开运行中的软件" aria-label="Toggle">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
                   </div>
                   <div class="picker-dropdown hidden" id="pickerDropdown">
                     <div class="picker-head">
@@ -151,7 +192,14 @@
             </div>
 
             <div class="section-meta">
-              <span data-i18n="managedTitle">已管理软件</span>
+              <div class="section-meta-left">
+                <span data-i18n="managedTitle">已管理软件</span>
+                <div class="rule-filter-pills" id="ruleFilterPills">
+                  <button type="button" class="filter-pill active" data-rule-filter="all" id="filterAll">全部 0</button>
+                  <button type="button" class="filter-pill" data-rule-filter="intercept" id="filterIntercept">接管中 0</button>
+                  <button type="button" class="filter-pill" data-rule-filter="bypass" id="filterBypass">直连忽略 0</button>
+                </div>
+              </div>
               <span class="meta-hint" data-i18n="managedHint">绿点 = 正在成功接管中 · 灰点 = 待命 / 未产生新连接</span>
             </div>
 

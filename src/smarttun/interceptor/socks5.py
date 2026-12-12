@@ -112,6 +112,8 @@ async def _socks5_handshake(
     if method == 0x02 and username is not None and password is not None:
         u_bytes = username.encode("utf-8")
         p_bytes = password.encode("utf-8")
+        if len(u_bytes) > 255 or len(p_bytes) > 255:
+            raise Socks5Error("SOCKS5 用户名或密码超过 RFC 1929 255 字节上限")
         writer.write(
             struct.pack("!BB", 0x01, len(u_bytes))
             + u_bytes
@@ -277,10 +279,17 @@ class Socks5UdpSession:
         # RFC 1928 常见实践：若服务端返回 0.0.0.0，则用代理主机 IP 替代
         if bnd_addr in ("0.0.0.0", "::"):
             bnd_addr = self.proxy_host
+        if bnd_port <= 0 or bnd_port > 65535:
+            writer.close()
+            raise Socks5Error(f"SOCKS5 UDP 中继返回非法端口：{bnd_port}")
 
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.setblocking(False)
-        udp_sock.bind(("0.0.0.0", 0))
+        # 安全加固：本机代理只绑 127.0.0.1，且强制 connect 到唯一中继端点，
+        # 由内核丢弃一切非上游代理发来的伪造 UDP 数据报（防局域网包注入）
+        bind_ip = "127.0.0.1" if bnd_addr in ("127.0.0.1", "localhost") else "0.0.0.0"
+        udp_sock.bind((bind_ip, 0))
+        udp_sock.connect((bnd_addr, bnd_port))
 
         self._ctrl_reader = reader
         self._ctrl_writer = writer
@@ -292,7 +301,7 @@ class Socks5UdpSession:
         if self._udp_sock is None or self.relay_addr is None:
             raise Socks5Error("SOCKS5 UDP 会话尚未建立")
         frame = encode_socks5_udp_datagram(dst_ip, dst_port, payload)
-        self._udp_sock.sendto(frame, self.relay_addr)
+        self._udp_sock.send(frame)
 
     async def recv_datagram(self, timeout: float = 30.0) -> tuple[str, int, bytes] | None:
         if self._udp_sock is None:

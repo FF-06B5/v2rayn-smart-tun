@@ -1207,7 +1207,7 @@ wheels = [
 
 [[package]]
 name = "v2rayn-smart-tun"
-version = "0.1.0"
+version = "0.1.2"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

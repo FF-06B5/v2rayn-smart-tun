@@ -551,6 +551,9 @@ def create_app(
         if not hmac.compare_digest(supplied, session_token):
             await websocket.close(code=1008)
             return
+        if len(ws_queues) >= 16:
+            await websocket.close(code=1008)
+            return
 
         await websocket.accept()
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=128)

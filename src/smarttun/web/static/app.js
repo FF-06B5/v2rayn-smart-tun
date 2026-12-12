@@ -22,6 +22,7 @@ const state = {
   showSystemProcs: false,
   pickerOpen: false,
   wsConnected: false,
+  ruleFilter: "all",
   expandedRules: new Set(),
   refreshTimer: null,
   flowFrameScheduled: false,
@@ -249,6 +250,31 @@ function updateHeroAndSidebar(stats, paused, settings) {
   document.getElementById("statDns").textContent = stats.total_dns_intercepted ?? 0;
   document.getElementById("statQuic").textContent = stats.total_quic_dropped ?? 0;
   document.getElementById("statUdp").textContent = stats.total_udp_relayed ?? 0;
+
+  // 同步底部三段式“零虚拟网卡实时链路”可视化状态条
+  const interceptCount = state.rules.filter((r) => r.policy !== "direct_bypass").length;
+  const pipeAppsDot = document.getElementById("pipeAppsDot");
+  const pipeAppsText = document.getElementById("pipeAppsText");
+  const pipeDriverDot = document.getElementById("pipeDriverDot");
+  const pipeDriverText = document.getElementById("pipeDriverText");
+  const pipeUpstreamDot = document.getElementById("pipeUpstreamDot");
+  const pipeUpstreamText = document.getElementById("pipeUpstreamText");
+
+  if (pipeAppsText) {
+    pipeAppsText.textContent = t("pipeApps", { n: interceptCount });
+    pipeAppsDot.className = `pipe-dot ${interceptCount > 0 ? "ok" : "idle"}`;
+  }
+  if (pipeDriverText) {
+    const drvOk = eff === "active" || eff === "waiting_upstream" || Boolean(stats.driver_ready && stats.is_admin);
+    pipeDriverText.textContent = drvOk ? t("pipeDriverOk") : t("pipeDriverWait");
+    pipeDriverDot.className = `pipe-dot ${drvOk ? "ok" : "warn"}`;
+  }
+  if (pipeUpstreamText) {
+    pipeUpstreamText.textContent = stats.upstream_ready
+      ? t("pipeUpstreamOk", { port, lat })
+      : t("pipeUpstreamWait", { port });
+    pipeUpstreamDot.className = `pipe-dot ${stats.upstream_ready ? "ok" : "warn"}`;
+  }
 }
 
 function renderAlerts(statusData) {
@@ -278,21 +304,59 @@ function renderAlerts(statusData) {
 
 function renderRules() {
   const box = document.getElementById("rulesList");
-  document.getElementById("navRuleCount").textContent = state.rules.length;
+  const totalCount = state.rules.length;
+  const interceptCount = state.rules.filter((r) => r.policy !== "direct_bypass").length;
+  const bypassCount = totalCount - interceptCount;
+  document.getElementById("navRuleCount").textContent = totalCount;
 
-  if (!state.rules.length) {
+  const fAll = document.getElementById("filterAll");
+  const fInt = document.getElementById("filterIntercept");
+  const fByp = document.getElementById("filterBypass");
+  if (fAll) fAll.textContent = t("filterAll", { n: totalCount });
+  if (fInt) fInt.textContent = t("filterIntercept", { n: interceptCount });
+  if (fByp) fByp.textContent = t("filterBypass", { n: bypassCount });
+  document.querySelectorAll("#ruleFilterPills .filter-pill").forEach((el) => {
+    el.classList.toggle("active", el.dataset.ruleFilter === state.ruleFilter);
+  });
+
+  const pipeAppsText = document.getElementById("pipeAppsText");
+  const pipeAppsDot = document.getElementById("pipeAppsDot");
+  if (pipeAppsText) {
+    pipeAppsText.textContent = t("pipeApps", { n: interceptCount });
+    if (pipeAppsDot) pipeAppsDot.className = `pipe-dot ${interceptCount > 0 ? "ok" : "idle"}`;
+  }
+
+  if (!totalCount) {
     box.innerHTML = `<div class="empty-card">${esc(t("rulesEmpty"))}</div>`;
+    return;
+  }
+
+  const visibleRules = state.rules.filter((r) => {
+    if (state.ruleFilter === "intercept") return r.policy !== "direct_bypass";
+    if (state.ruleFilter === "bypass") return r.policy === "direct_bypass";
+    return true;
+  });
+
+  if (!visibleRules.length) {
+    box.innerHTML = `<div class="empty-card">${esc(t("rulesFilterEmpty"))}</div>`;
     return;
   }
 
   const effActive = state.stats.effective_state === "active";
 
-  box.innerHTML = state.rules
+  box.innerHTML = visibleRules
     .map((r) => {
       const live = state.perAppStatus[r.exe_name] || {};
       const isInterceptPolicy = r.policy !== "direct_bypass";
       const isLiveNow = effActive && isInterceptPolicy && Boolean(live.active);
       const isExpanded = state.expandedRules.has(r.exe_name);
+      const cardTone = !isInterceptPolicy
+        ? "is-bypass"
+        : isLiveNow
+          ? "is-live"
+          : r.policy === "force_proxy"
+            ? "is-force"
+            : "";
 
       let dotClass = "app-dot";
       let metaText = t("appMetaIdle");
@@ -331,7 +395,7 @@ function renderRules() {
           : "";
 
       return `
-        <div class="app-card">
+        <div class="app-card ${cardTone}">
           <div class="app-row-main">
             <div class="app-identity">
               <div class="app-icon-wrap">
@@ -425,9 +489,13 @@ function renderRecommendations() {
 
       const metaSubParts = [r.exe_name];
       if (idInfo.vendor) metaSubParts.push(idInfo.vendor);
+      const isCalmService =
+        idInfo.catClass === "driver_service" ||
+        idInfo.catClass === "system_store" ||
+        idInfo.catClass === "background_service";
 
       return `
-        <div class="rec-card">
+        <div class="rec-card ${isCalmService ? "is-service" : ""}">
           <div class="rec-top">
             <div class="rec-name-wrap">
               <img class="rec-exe-icon" src="${esc(appIconUrl(r.exe_name, r.exe_path))}" alt="" loading="lazy" />
@@ -813,6 +881,13 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
 
+document.querySelectorAll("#ruleFilterPills .filter-pill").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.ruleFilter = btn.dataset.ruleFilter || "all";
+    renderRules();
+  });
+});
+
 document.querySelectorAll("#addPolicySeg .seg-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     state.addPolicy = btn.dataset.val;
@@ -980,18 +1055,15 @@ document.getElementById("btnElevate").addEventListener("click", async () => {
 
 document.getElementById("btnRestart").addEventListener("click", async () => {
   const btn = document.getElementById("btnRestart");
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = t("btnRestarting");
-  }
+  const label = document.getElementById("btnRestartLabel");
+  if (btn) btn.disabled = true;
+  if (label) label.textContent = t("btnRestarting");
   try {
     await api("/api/control/restart", { method: "POST" });
   } catch (err) {
     showTransientAlert(t("errOp", { err: err.message }));
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = t("btnRestart");
-    }
+    if (btn) btn.disabled = false;
+    if (label) label.textContent = t("btnRestart");
   }
 });
 

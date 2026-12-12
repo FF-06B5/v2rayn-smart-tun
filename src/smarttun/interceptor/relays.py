@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -273,6 +274,9 @@ class AsyncDnsProxy:
             for ip_str, ttl in a_records:
                 self.dns_cache.record(ip_str, resolved_domain, ttl=ttl)
 
+        if not resp_wire or len(resp_wire) > 65507:
+            return
+
         reply_pkt = build_ipv4_udp_packet(
             src_ip=orig_dns_ip,
             src_port=orig_dns_port,
@@ -305,10 +309,12 @@ class AsyncUdpRelay:
         inject_inbound: InboundInjector,
         *,
         on_flow: FlowEventCallback | None = None,
+        max_sessions: int = 256,
     ) -> None:
         self.upstream = upstream
         self.inject_inbound = inject_inbound
         self.on_flow = on_flow
+        self._max_sessions = max(16, max_sessions)
         # key: (app_local_ip, app_src_port) -> (session, recv_task)
         self._sessions: dict[tuple[str, int], tuple[Socks5UdpSession, asyncio.Task[None]]] = {}
         # 防止同一本地 UDP 端口并发首包重复打开多条 SOCKS5 UDP Associate 会话
@@ -335,6 +341,8 @@ class AsyncUdpRelay:
         pending = self._pending_opens.get(key)
         if pending is not None:
             return await pending
+        if len(self._sessions) + len(self._pending_opens) >= self._max_sessions:
+            return None
 
         async def _open_once() -> Socks5UdpSession | None:
             session = Socks5UdpSession(
@@ -422,8 +430,12 @@ class AsyncUdpRelay:
                 if res is None:
                     continue
                 src_ip, src_port, data = res
-                # 仅注入 IPv4 响应包
-                if ":" in src_ip:
+                # 严格验证对端为合法 IPv4 且载荷未超 IPv4 UDP 上限，防止畸形帧导致注入异常
+                try:
+                    ipaddress.IPv4Address(src_ip)
+                except ValueError:
+                    continue
+                if not (0 <= src_port <= 65535) or len(data) > 65507:
                     continue
                 reply = build_ipv4_udp_packet(
                     src_ip=src_ip,

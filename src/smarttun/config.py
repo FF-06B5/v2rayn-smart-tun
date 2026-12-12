@@ -151,7 +151,9 @@ class ConfigManager:
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(
+        tmp_path = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+        tmp_path.write_text(
             self.config.model_dump_json(indent=2),
             encoding="utf-8",
         )
+        os.replace(tmp_path, self.path)
